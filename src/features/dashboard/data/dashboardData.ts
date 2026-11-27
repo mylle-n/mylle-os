@@ -1,6 +1,5 @@
 
 import type { PriorityTask } from "../components/PriorityTasks";
-import type { FinanceData } from "../components/FinanceOverview";
 
 export const summaryMetrics = {
   appointments: {
@@ -68,8 +67,3 @@ export const priorityTasks: PriorityTask[] = [
   },
 ];
 
-export const financeData: FinanceData = {
-  balance: 1250,
-  income: 1621,
-  expenses: 371,
-};

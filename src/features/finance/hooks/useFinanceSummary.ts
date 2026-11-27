@@ -1,3 +1,4 @@
+
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "../../../lib/supabase";
 
@@ -27,6 +28,7 @@ type TransactionData = {
 type InvoiceData = {
   id: string;
   credit_card_id: string;
+  due_date: string;
 };
 
 type PaymentData = {
@@ -42,6 +44,21 @@ type CardData = {
   is_active: boolean;
 };
 
+type LoanData = {
+  id: string;
+  name: string;
+  creditor: string | null;
+};
+
+type LoanInstallmentData = {
+  id: string;
+  loan_id: string;
+  installment_number: number;
+  amount: number;
+  due_date: string;
+  status: string;
+};
+
 export type AccountBalance = AccountData & {
   current_balance: number;
 };
@@ -49,6 +66,22 @@ export type AccountBalance = AccountData & {
 export type CardBalance = CardData & {
   used: number;
   available: number;
+};
+
+export type UpcomingInvoice = {
+  id: string;
+  cardName: string;
+  dueDate: string;
+  remaining: number;
+};
+
+export type UpcomingLoanInstallment = {
+  id: string;
+  loanName: string;
+  creditor: string | null;
+  installmentNumber: number;
+  amount: number;
+  dueDate: string;
 };
 
 export type FinanceSummary = {
@@ -61,6 +94,9 @@ export type FinanceSummary = {
   purchasingPower: number;
   monthIncome: number;
   monthExpenses: number;
+  nextMonthInvoices: UpcomingInvoice[];
+  nextMonthLoanInstallments: UpcomingLoanInstallment[];
+  nextMonthTotal: number;
 };
 
 const emptySummary: FinanceSummary = {
@@ -73,6 +109,9 @@ const emptySummary: FinanceSummary = {
   purchasingPower: 0,
   monthIncome: 0,
   monthExpenses: 0,
+  nextMonthInvoices: [],
+  nextMonthLoanInstallments: [],
+  nextMonthTotal: 0,
 };
 
 function currentMonthPrefix() {
@@ -80,6 +119,35 @@ function currentMonthPrefix() {
   const month = String(now.getMonth() + 1).padStart(2, "0");
 
   return `${now.getFullYear()}-${month}`;
+}
+
+function getNextMonthRange() {
+  const now = new Date();
+
+  const firstDay = new Date(
+    now.getFullYear(),
+    now.getMonth() + 1,
+    1
+  );
+
+  const lastDay = new Date(
+    now.getFullYear(),
+    now.getMonth() + 2,
+    0
+  );
+
+  const formatDate = (date: Date) => {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
+
+    return `${year}-${month}-${day}`;
+  };
+
+  return {
+    start: formatDate(firstDay),
+    end: formatDate(lastDay),
+  };
 }
 
 export function useFinanceSummary() {
@@ -97,6 +165,8 @@ export function useFinanceSummary() {
       invoicesResult,
       transactionsResult,
       paymentsResult,
+      loansResult,
+      installmentsResult,
     ] = await Promise.all([
       supabase
         .from("financial_accounts")
@@ -108,7 +178,7 @@ export function useFinanceSummary() {
 
       supabase
         .from("credit_card_invoices")
-        .select("id, credit_card_id"),
+        .select("id, credit_card_id, due_date"),
 
       supabase
         .from("financial_transactions")
@@ -119,6 +189,18 @@ export function useFinanceSummary() {
       supabase
         .from("credit_card_invoice_payments")
         .select("invoice_id, amount"),
+
+      supabase
+        .from("loans")
+        .select("id, name, creditor"),
+
+      supabase
+        .from("loan_installments")
+        .select(
+          "id, loan_id, installment_number, amount, due_date, status"
+        )
+        .neq("status", "paga")
+        .order("due_date", { ascending: true }),
     ]);
 
     const firstError = [
@@ -127,6 +209,8 @@ export function useFinanceSummary() {
       invoicesResult.error,
       transactionsResult.error,
       paymentsResult.error,
+      loansResult.error,
+      installmentsResult.error,
     ].find(Boolean);
 
     if (firstError) {
@@ -141,6 +225,9 @@ export function useFinanceSummary() {
     const transactions = (transactionsResult.data ||
       []) as TransactionData[];
     const payments = (paymentsResult.data || []) as PaymentData[];
+    const loans = (loansResult.data || []) as LoanData[];
+    const installments = (installmentsResult.data ||
+      []) as LoanInstallmentData[];
 
     // 1. Saldo real de cada conta.
     const accountBalances: AccountBalance[] = accounts.map((account) => {
@@ -193,10 +280,7 @@ export function useFinanceSummary() {
         0
       );
 
-      invoiceRemaining.set(
-        invoice.id,
-        Math.max(0, total - paid)
-      );
+      invoiceRemaining.set(invoice.id, Math.max(0, total - paid));
     });
 
     // 3. Limite utilizado e disponível de cada cartão.
@@ -274,6 +358,63 @@ export function useFinanceSummary() {
         0
       );
 
+    // 5. Compromissos com vencimento no próximo mês.
+    const { start, end } = getNextMonthRange();
+
+    const nextMonthInvoices: UpcomingInvoice[] = invoices
+      .filter(
+        (invoice) =>
+          invoice.due_date >= start &&
+          invoice.due_date <= end &&
+          (invoiceRemaining.get(invoice.id) || 0) > 0
+      )
+      .map((invoice) => {
+        const card = cards.find(
+          (item) => item.id === invoice.credit_card_id
+        );
+
+        return {
+          id: invoice.id,
+          cardName: card?.name || "Cartão",
+          dueDate: invoice.due_date,
+          remaining: invoiceRemaining.get(invoice.id) || 0,
+        };
+      })
+      .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+
+    const nextMonthLoanInstallments: UpcomingLoanInstallment[] =
+      installments
+        .filter(
+          (installment) =>
+            installment.due_date >= start &&
+            installment.due_date <= end
+        )
+        .map((installment) => {
+          const loan = loans.find(
+            (item) => item.id === installment.loan_id
+          );
+
+          return {
+            id: installment.id,
+            loanName: loan?.name || "Empréstimo",
+            creditor: loan?.creditor || null,
+            installmentNumber: installment.installment_number,
+            amount: Number(installment.amount),
+            dueDate: installment.due_date,
+          };
+        })
+        .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+
+    const invoiceTotal = nextMonthInvoices.reduce(
+      (total, invoice) => total + invoice.remaining,
+      0
+    );
+
+    const loanInstallmentsTotal = nextMonthLoanInstallments.reduce(
+      (total, installment) => total + installment.amount,
+      0
+    );
+
     setSummary({
       accounts: accountBalances,
       cards: cardBalances,
@@ -284,6 +425,9 @@ export function useFinanceSummary() {
       purchasingPower: cashBalance + totalAvailableCredit,
       monthIncome,
       monthExpenses,
+      nextMonthInvoices,
+      nextMonthLoanInstallments,
+      nextMonthTotal: invoiceTotal + loanInstallmentsTotal,
     });
 
     setLoading(false);

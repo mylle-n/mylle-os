@@ -60,3 +60,11 @@ button {
   background: #30394A;
   border-radius: 10px;
 }
+
+
+@layer components {
+  .form-input {
+    @apply w-full rounded-xl border border-white/10 bg-[#151923] px-3 py-2.5 text-sm text-slate-200 outline-none transition placeholder:text-slate-600 focus:border-violet-500/60 focus:ring-1 focus:ring-violet-500/20;
+    color-scheme: dark;
+  }
+}

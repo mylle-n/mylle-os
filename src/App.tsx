@@ -9,6 +9,7 @@ import Agenda from "./features/agenda/Agenda";
 import Tasks from "./features/tasks/Tasks";
 import Routine from "./features/routine/Routine";
 import Finance from "./features/finance/Finance";
+import Faculty from "./features/faculty/Faculty";
 
 const pageTitles: Record<string, string> = {
   Dashboard: "Dashboard",
@@ -90,16 +91,16 @@ export default function App() {
   <Routine />
 ) : activePage === "Finanças" ? (
   <Finance />
+) : activePage === "Faculdade" ? (
+  <Faculty />
 ) : (
-  <div className="flex min-h-[300px] items-center justify-center rounded-2xl border border-border bg-surface">
-    <div className="text-center">
-      <p className="text-sm font-medium text-foreground">
-        {activePage}
-      </p>
-      <p className="mt-2 text-sm text-muted">
-        Módulo em construção.
-      </p>
-    </div>
+  <div className="rounded-2xl border border-white/10 bg-white/5 p-6">
+    <h2 className="text-lg font-semibold text-white">
+      {activePage}
+    </h2>
+    <p className="mt-2 text-sm text-slate-400">
+      Este módulo está em construção.
+    </p>
   </div>
 )}
 

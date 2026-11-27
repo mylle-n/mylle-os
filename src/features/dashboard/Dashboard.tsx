@@ -4,24 +4,27 @@ import {
   CheckSquare,
   Clock3,
 } from "lucide-react";
+
 import WelcomeSection from "./components/WelcomeSection";
 import SummaryCard from "./components/SummaryCard";
 import TodaySchedule from "./components/TodaySchedule";
 import PriorityTasks from "./components/PriorityTasks";
 import FinanceOverview from "./components/FinanceOverview";
+
 import {
   summaryMetrics,
   scheduleItems,
   priorityTasks,
-  financeData,
 } from "./data/dashboardData";
 
+import { useFinanceSummary } from "../finance/hooks/useFinanceSummary";
+
 export default function Dashboard() {
+  const financeSummary = useFinanceSummary();
+
   return (
     <div className="space-y-8">
       <WelcomeSection />
-
-        
 
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
         <SummaryCard
@@ -55,8 +58,12 @@ export default function Dashboard() {
         <PriorityTasks tasks={priorityTasks} />
       </section>
 
-      <section className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        <FinanceOverview data={financeData} />
+      <section className="grid grid-cols-1 gap-4">
+        <FinanceOverview
+          data={financeSummary}
+          loading={financeSummary.loading}
+          error={financeSummary.error}
+        />
       </section>
     </div>
   );
