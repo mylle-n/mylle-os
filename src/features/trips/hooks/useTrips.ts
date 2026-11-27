@@ -23,6 +23,8 @@ export function useTrips() {
   const [reservations, setReservations] = useState<TripReservation[]>([]);
   const [expenses, setExpenses] = useState<TripExpense[]>([]);
   const [checklist, setChecklist] = useState<TripChecklistItem[]>([]);
+  const [agendaItineraryIds, setAgendaItineraryIds] = useState<string[]>([]);
+  const [agendaReservationIds, setAgendaReservationIds] = useState<string[]>([]);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -30,6 +32,7 @@ export function useTrips() {
   // ==========================================
   // CARREGAMENTO DOS DADOS
   // ==========================================
+
 
   const loadTrips = useCallback(async () => {
     setLoading(true);
@@ -42,6 +45,7 @@ export function useTrips() {
         reservationsResult,
         expensesResult,
         checklistResult,
+        agendaLinksResult,
       ] = await Promise.all([
         supabase.from("trips").select("*").order("departure_date", {
           ascending: true,
@@ -64,6 +68,12 @@ export function useTrips() {
           .from("trip_checklist")
           .select("*")
           .order("created_at", { ascending: true }),
+        supabase
+          .from("agenda_events")
+          .select("id, trip_itinerary_id, trip_reservation_id")
+          .or(
+            "trip_itinerary_id.not.is.null,trip_reservation_id.not.is.null"
+          ),
       ]);
 
       const results = [
@@ -72,6 +82,7 @@ export function useTrips() {
         reservationsResult,
         expensesResult,
         checklistResult,
+        agendaLinksResult,
       ];
 
       const failedResult = results.find((result) => result.error);
@@ -89,6 +100,18 @@ export function useTrips() {
       setChecklist(
         (checklistResult.data ?? []) as TripChecklistItem[]
       );
+
+      setAgendaItineraryIds(
+        (agendaLinksResult.data ?? [])
+          .map((item) => item.trip_itinerary_id)
+          .filter((id): id is string => Boolean(id))
+      );
+
+      setAgendaReservationIds(
+        (agendaLinksResult.data ?? [])
+          .map((item) => item.trip_reservation_id)
+          .filter((id): id is string => Boolean(id))
+      );
     } catch (err) {
       const message =
         err instanceof Error
@@ -103,10 +126,278 @@ export function useTrips() {
   }, []);
 
   useEffect(() => {
-    loadTrips().catch(() => {
-      // O erro já é armazenado no estado do hook.
-    });
-  }, [loadTrips]);
+  loadTrips().catch(() => {
+    // O erro já é armazenado no estado do hook.
+  });
+}, [loadTrips]);
+
+
+
+  // ==========================================
+  // INTEGRAÇÃO COM A AGENDA
+  // ==========================================
+
+  const getTripDescription = (tripId: string): string => {
+    const trip = trips.find((item) => item.id === tripId);
+
+    return trip
+      ? `Viagem: ${trip.title} — ${trip.destination}`
+      : "Compromisso vinculado a uma viagem.";
+  };
+
+  const buildItineraryAgendaPayload = (item: TripItinerary) => {
+    const startTime = item.start_time?.slice(0, 5) || "09:00";
+
+    const startAt = new Date(
+      `${item.day_date}T${startTime}:00`
+    ).toISOString();
+
+    const endTime = item.end_time?.slice(0, 5) || "10:00";
+
+    let endAt = new Date(
+      `${item.day_date}T${endTime}:00`
+    ).toISOString();
+
+    if (new Date(endAt).getTime() <= new Date(startAt).getTime()) {
+      endAt = new Date(
+        new Date(startAt).getTime() + 60 * 60 * 1000
+      ).toISOString();
+    }
+
+    return {
+      title: item.title,
+      description: [
+        item.description,
+        getTripDescription(item.trip_id),
+        item.notes,
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
+      category: "viagem",
+      location: item.location || item.address || null,
+      start_at: startAt,
+      end_at: endAt,
+      all_day: !item.start_time && !item.end_time,
+      trip_itinerary_id: item.id,
+      trip_reservation_id: null,
+    };
+  };
+
+  const buildReservationAgendaPayload = (
+    item: TripReservation
+  ) => {
+    if (!item.start_at) {
+      throw new Error(
+        "Esta reserva precisa ter uma data de início para entrar na Agenda."
+      );
+    }
+
+    const startAt = new Date(item.start_at).toISOString();
+
+    let endAt = item.end_at
+      ? new Date(item.end_at).toISOString()
+      : new Date(
+          new Date(startAt).getTime() + 60 * 60 * 1000
+        ).toISOString();
+
+    if (new Date(endAt).getTime() <= new Date(startAt).getTime()) {
+      endAt = new Date(
+        new Date(startAt).getTime() + 60 * 60 * 1000
+      ).toISOString();
+    }
+
+    return {
+      title: item.title,
+      description: [
+        item.notes,
+        item.confirmation_code
+          ? `Código de confirmação: ${item.confirmation_code}`
+          : null,
+        getTripDescription(item.trip_id),
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
+      category: "viagem",
+      location: item.location || item.address || null,
+      start_at: startAt,
+      end_at: endAt,
+      all_day: false,
+      trip_itinerary_id: null,
+      trip_reservation_id: item.id,
+    };
+  };
+
+  const updateLinkedItineraryAgenda = async (
+    item: TripItinerary
+  ): Promise<void> => {
+    const { data: linkedEvent, error: searchError } = await supabase
+      .from("agenda_events")
+      .select("id")
+      .eq("trip_itinerary_id", item.id)
+      .maybeSingle();
+
+    if (searchError) throw searchError;
+
+    if (!linkedEvent) return;
+
+    const { error } = await supabase
+      .from("agenda_events")
+      .update({
+        ...buildItineraryAgendaPayload(item),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", linkedEvent.id);
+
+    if (error) throw error;
+  };
+
+  const updateLinkedReservationAgenda = async (
+    item: TripReservation
+  ): Promise<void> => {
+    const { data: linkedEvent, error: searchError } = await supabase
+      .from("agenda_events")
+      .select("id")
+      .eq("trip_reservation_id", item.id)
+      .maybeSingle();
+
+    if (searchError) throw searchError;
+
+    if (!linkedEvent) return;
+
+    const { error } = await supabase
+      .from("agenda_events")
+      .update({
+        ...buildReservationAgendaPayload(item),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", linkedEvent.id);
+
+    if (error) throw error;
+  };
+
+  const addItineraryToAgenda = async (
+    itineraryId: string
+  ): Promise<void> => {
+    const { data, error: itemError } = await supabase
+      .from("trip_itinerary")
+      .select("*")
+      .eq("id", itineraryId)
+      .single();
+
+    if (itemError) throw itemError;
+
+    const item = data as TripItinerary;
+
+    const { data: existingEvent, error: searchError } = await supabase
+      .from("agenda_events")
+      .select("id")
+      .eq("trip_itinerary_id", itineraryId)
+      .maybeSingle();
+
+    if (searchError) throw searchError;
+
+    const payload = buildItineraryAgendaPayload(item);
+
+    if (existingEvent) {
+      const { error } = await supabase
+        .from("agenda_events")
+        .update({
+          ...payload,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", existingEvent.id);
+
+      if (error) throw error;
+    } else {
+      const { error } = await supabase
+        .from("agenda_events")
+        .insert(payload);
+
+      if (error) throw error;
+    }
+
+    await loadTrips();
+  };
+
+  const removeItineraryFromAgenda = async (
+    itineraryId: string
+  ): Promise<void> => {
+    const { error } = await supabase
+      .from("agenda_events")
+      .delete()
+      .eq("trip_itinerary_id", itineraryId);
+
+    if (error) throw error;
+
+    await loadTrips();
+  };
+
+  const addReservationToAgenda = async (
+    reservationId: string
+  ): Promise<void> => {
+    const { data, error: itemError } = await supabase
+      .from("trip_reservations")
+      .select("*")
+      .eq("id", reservationId)
+      .single();
+
+    if (itemError) throw itemError;
+
+    const item = data as TripReservation;
+
+    const { data: existingEvent, error: searchError } = await supabase
+      .from("agenda_events")
+      .select("id")
+      .eq("trip_reservation_id", reservationId)
+      .maybeSingle();
+
+    if (searchError) throw searchError;
+
+    const payload = buildReservationAgendaPayload(item);
+
+    if (existingEvent) {
+      const { error } = await supabase
+        .from("agenda_events")
+        .update({
+          ...payload,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", existingEvent.id);
+
+      if (error) throw error;
+    } else {
+      const { error } = await supabase
+        .from("agenda_events")
+        .insert(payload);
+
+      if (error) throw error;
+    }
+
+    await loadTrips();
+  };
+
+  const removeReservationFromAgenda = async (
+    reservationId: string
+  ): Promise<void> => {
+    const { error } = await supabase
+      .from("agenda_events")
+      .delete()
+      .eq("trip_reservation_id", reservationId);
+
+    if (error) throw error;
+
+    await loadTrips();
+  };
+
+  const isItineraryInAgenda = (id: string): boolean => {
+    return agendaItineraryIds.includes(id);
+  };
+
+  const isReservationInAgenda = (id: string): boolean => {
+    return agendaReservationIds.includes(id);
+  };
+
+
 
   // ==========================================
   // VIAGENS — CRUD
@@ -154,10 +445,20 @@ export function useTrips() {
     await loadTrips();
   };
 
+
   const changeTripStatus = async (
-    trip: Trip,
+    tripOrId: Trip | string,
     status: TripStatus
   ): Promise<void> => {
+    const trip =
+      typeof tripOrId === "string"
+        ? trips.find((item) => item.id === tripOrId)
+        : tripOrId;
+
+    if (!trip) {
+      throw new Error("Viagem não encontrada.");
+    }
+
     const today = new Date().toISOString().slice(0, 10);
 
     const updates: Partial<TripInput> = { status };
@@ -168,6 +469,7 @@ export function useTrips() {
 
     await updateTrip(trip.id, updates);
   };
+
 
   // ==========================================
   // ROTEIRO — CRUD
@@ -189,6 +491,7 @@ export function useTrips() {
     return data as TripItinerary;
   };
 
+
   const updateItineraryItem = async (
     id: string,
     input: Partial<TripItineraryInput>
@@ -203,8 +506,19 @@ export function useTrips() {
 
     if (error) throw error;
 
+    const { data, error: fetchError } = await supabase
+      .from("trip_itinerary")
+      .select("*")
+      .eq("id", id)
+      .single();
+
+    if (fetchError) throw fetchError;
+
+    await updateLinkedItineraryAgenda(data as TripItinerary);
+
     await loadTrips();
   };
+
 
   const deleteItineraryItem = async (id: string): Promise<void> => {
     const { error } = await supabase
@@ -237,6 +551,7 @@ export function useTrips() {
     return data as TripReservation;
   };
 
+
   const updateReservation = async (
     id: string,
     input: Partial<TripReservationInput>
@@ -251,8 +566,19 @@ export function useTrips() {
 
     if (error) throw error;
 
+    const { data, error: fetchError } = await supabase
+      .from("trip_reservations")
+      .select("*")
+      .eq("id", id)
+      .single();
+
+    if (fetchError) throw fetchError;
+
+    await updateLinkedReservationAgenda(data as TripReservation);
+
     await loadTrips();
   };
+
 
   const deleteReservation = async (id: string): Promise<void> => {
     const { error } = await supabase
@@ -441,9 +767,17 @@ export function useTrips() {
     updateItineraryItem,
     deleteItineraryItem,
 
+    addItineraryToAgenda,
+    removeItineraryFromAgenda,
+    isItineraryInAgenda,
+
     createReservation,
     updateReservation,
     deleteReservation,
+
+    addReservationToAgenda,
+    removeReservationFromAgenda,
+    isReservationInAgenda,
 
     createExpense,
     updateExpense,

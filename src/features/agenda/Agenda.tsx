@@ -24,6 +24,7 @@ type EventCategory =
   | "pessoal"
   | "saude"
   | "atividade"
+  | "viagem"
   | "outro";
 
 type CalendarView = "month" | "week";
@@ -37,6 +38,7 @@ interface AgendaEvent {
   start_at: string;
   end_at: string;
   all_day: boolean;
+  academic_activity_id: string | null;
 }
 
 interface EventForm {
@@ -79,6 +81,12 @@ const categories: {
     dot: "bg-green-400",
   },
   {
+    value: "viagem",
+    label: "Viagem",
+    color: "bg-yellow-500/10 text-yellow-400 border-yellow-500/20",
+    dot: "bg-yellow-400",
+  },
+  {
     value: "outro",
     label: "Outro",
     color: "bg-gray-500/10 text-gray-400 border-gray-500/20",
@@ -91,6 +99,7 @@ const categoryStyles: Record<EventCategory, string> = {
   pessoal: "bg-purple-500/10 text-purple-400 border-purple-500/20",
   saude: "bg-pink-500/10 text-pink-400 border-pink-500/20",
   atividade: "bg-green-500/10 text-green-400 border-green-500/20",
+  viagem: "bg-yellow-500/10 text-yellow-400 border-yellow-500/20",
   outro: "bg-gray-500/10 text-gray-400 border-gray-500/20",
 };
 
@@ -242,6 +251,7 @@ export default function Agenda() {
     pessoal: true,
     saude: true,
     atividade: true,
+    viagem: true,
     outro: true,
   });
 
@@ -252,7 +262,7 @@ export default function Agenda() {
     const { data, error } = await supabase
       .from("agenda_events")
       .select(
-        "id, title, description, category, location, start_at, end_at, all_day"
+        "id, title, description, category, location, start_at, end_at, all_day, academic_activity_id"
       )
       .order("start_at", { ascending: true });
 
@@ -302,22 +312,29 @@ export default function Agenda() {
     setShowForm(true);
   }
 
-  function openEditForm(event: AgendaEvent) {
-    setEditingId(event.id);
-
-    setForm({
-      title: event.title,
-      description: event.description ?? "",
-      category: event.category,
-      location: event.location ?? "",
-      start_at: toLocalInputValue(event.start_at),
-      end_at: toLocalInputValue(event.end_at),
-    });
-
-    setErrorMessage("");
-    setSuccessMessage("");
-    setShowForm(true);
+function openEditForm(event: AgendaEvent) {
+  if (event.academic_activity_id) {
+    setErrorMessage(
+      "Esta atividade é gerenciada pelo módulo Faculdade. Edite-a por lá."
+    );
+    return;
   }
+
+  setEditingId(event.id);
+
+  setForm({
+    title: event.title,
+    description: event.description ?? "",
+    category: event.category,
+    location: event.location ?? "",
+    start_at: toLocalInputValue(event.start_at),
+    end_at: toLocalInputValue(event.end_at),
+  });
+
+  setErrorMessage("");
+  setSuccessMessage("");
+  setShowForm(true);
+}
 
   function closeForm() {
     setShowForm(false);
@@ -382,30 +399,39 @@ export default function Agenda() {
     await loadEvents();
   }
 
-  async function handleDelete(id: string) {
-    const confirmed = window.confirm(
-      "Tem certeza de que deseja excluir este compromisso?"
+async function handleDelete(id: string) {
+  const selectedEvent = events.find((event) => event.id === id);
+
+  if (selectedEvent?.academic_activity_id) {
+    setErrorMessage(
+      "Esta atividade é gerenciada pelo módulo Faculdade. Exclua-a por lá."
     );
-
-    if (!confirmed) return;
-
-    setErrorMessage("");
-    setSuccessMessage("");
-
-    const { error } = await supabase
-      .from("agenda_events")
-      .delete()
-      .eq("id", id);
-
-    if (error) {
-      console.error("Erro ao excluir compromisso:", error);
-      setErrorMessage("Não foi possível excluir o compromisso.");
-      return;
-    }
-
-    setSuccessMessage("Compromisso excluído.");
-    await loadEvents();
+    return;
   }
+
+  const confirmed = window.confirm(
+    "Tem certeza de que deseja excluir este compromisso?"
+  );
+
+  if (!confirmed) return;
+
+  setErrorMessage("");
+  setSuccessMessage("");
+
+  const { error } = await supabase
+    .from("agenda_events")
+    .delete()
+    .eq("id", id);
+
+  if (error) {
+    console.error("Erro ao excluir compromisso:", error);
+    setErrorMessage("Não foi possível excluir o compromisso.");
+    return;
+  }
+
+  setSuccessMessage("Compromisso excluído.");
+  await loadEvents();
+}
 
   function toggleFilter(category: EventCategory) {
     setFilters((previous) => ({
@@ -824,20 +850,32 @@ export default function Agenda() {
 
                           <div className="space-y-1">
                             {dayEvents.slice(0, 3).map((event) => (
-                              <button
-                                key={event.id}
-                                onClick={() => openEditForm(event)}
-                                title={`${event.title} — ${formatTime(event.start_at)}`}
-                                className={`block w-full truncate rounded-md border px-1.5 py-1 text-left text-[10px] font-medium transition-opacity hover:opacity-70 sm:text-[11px] ${
-                                  categoryStyles[event.category]
-                                }`}
-                              >
-                                <span className="hidden sm:inline">
-                                  {formatTime(event.start_at)}{" "}
-                                </span>
-                                {event.title}
-                              </button>
-                            ))}
+                            <button
+                              key={event.id}
+                              onClick={() => openEditForm(event)}
+                              title={
+                                event.academic_activity_id
+                                  ? `${event.title} — Gerenciada pela Faculdade`
+                                  : `${event.title} — ${
+                                      event.all_day
+                                        ? "Dia inteiro"
+                                        : formatTime(event.start_at)
+                                    }`
+                              }
+                              className={`block w-full truncate rounded-md border px-1.5 py-1 text-left text-[10px] font-medium transition-opacity hover:opacity-70 sm:text-[11px] ${
+                                categoryStyles[event.category]
+                              } ${
+                                event.academic_activity_id ? "cursor-default" : ""
+                              }`}
+                            >
+                              <span className="hidden sm:inline">
+                                {event.all_day
+                                  ? "Dia inteiro · "
+                                  : `${formatTime(event.start_at)} `}
+                              </span>
+                              {event.title}
+                            </button>
+                          ))}
 
                             {dayEvents.length > 3 && (
                               <p className="px-1 text-[10px] font-medium text-muted">
@@ -1059,23 +1097,29 @@ export default function Agenda() {
                         </span>
                       </div>
 
-                      <div className="flex items-center gap-2 self-end sm:self-start">
-                        <button
-                          onClick={() => openEditForm(event)}
-                          title="Editar compromisso"
-                          className="rounded-lg border border-border p-2 text-muted hover:border-primary/30 hover:text-primary"
-                        >
-                          <Pencil size={16} />
-                        </button>
+                      {event.academic_activity_id ? (
+                            <div className="self-start rounded-lg border border-blue-500/20 bg-blue-500/10 px-3 py-2 text-xs font-medium text-blue-400">
+                              Gerenciar na Faculdade
+                            </div>
+                          ) : (
+                            <div className="flex items-center gap-2 self-end sm:self-start">
+                              <button
+                                onClick={() => openEditForm(event)}
+                                title="Editar compromisso"
+                                className="rounded-lg border border-border p-2 text-muted hover:border-primary/30 hover:text-primary"
+                              >
+                                <Pencil size={16} />
+                              </button>
 
-                        <button
-                          onClick={() => handleDelete(event.id)}
-                          title="Excluir compromisso"
-                          className="rounded-lg border border-border p-2 text-muted hover:border-red-500/30 hover:text-red-400"
-                        >
-                          <Trash2 size={16} />
-                        </button>
-                      </div>
+                              <button
+                                onClick={() => handleDelete(event.id)}
+                                title="Excluir compromisso"
+                                className="rounded-lg border border-border p-2 text-muted hover:border-red-500/30 hover:text-red-400"
+                              >
+                                <Trash2 size={16} />
+                              </button>
+                            </div>
+                          )}
                     </article>
                   ))}
                 </div>

@@ -20,6 +20,23 @@ interface FacultyData {
   schedules: AcademicClassSchedule[];
 }
 
+const activityTypeLabels: Record<string, string> = {
+  prova: "Prova",
+  trabalho: "Trabalho",
+  pratica: "Prática",
+  seminario: "Seminário",
+  extensao: "Extensão",
+  liga: "Liga",
+  estudo: "Estudo",
+  outro: "Atividade acadêmica",
+};
+
+const activityStatusLabels: Record<string, string> = {
+  pendente: "Pendente",
+  em_andamento: "Em andamento",
+  concluida: "Concluída",
+};
+
 export function useFaculty() {
   const [subjects, setSubjects] = useState<AcademicSubject[]>([]);
   const [activities, setActivities] = useState<AcademicActivity[]>([]);
@@ -87,7 +104,106 @@ export function useFaculty() {
   }, [loadFaculty]);
 
   // =====================================================
-  // MÓDULOS
+  // INTEGRAÇÃO COM A AGENDA
+  // =====================================================
+
+  const syncActivityWithAgenda = async (
+    activity: AcademicActivity
+  ): Promise<void> => {
+    // Sem data definida, não deve existir compromisso na Agenda.
+    if (!activity.due_at) {
+      const { error } = await supabase
+        .from("agenda_events")
+        .delete()
+        .eq("academic_activity_id", activity.id);
+
+      if (error) throw error;
+
+      return;
+    }
+
+    const subject = subjects.find(
+      (item) => item.id === activity.subject_id
+    );
+
+    const isDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(activity.due_at);
+
+    // Datas sem horário são posicionadas ao meio-dia local
+    // para evitar deslocamento de dia por causa do fuso horário.
+    const startDate = isDateOnly
+      ? new Date(`${activity.due_at}T12:00:00`)
+      : new Date(activity.due_at);
+
+    if (Number.isNaN(startDate.getTime())) {
+      throw new Error("A data da atividade acadêmica é inválida.");
+    }
+
+    const endDate = new Date(
+      startDate.getTime() + 60 * 60 * 1000
+    );
+
+    const description = [
+      `Tipo: ${activityTypeLabels[activity.activity_type] ?? "Atividade acadêmica"}`,
+      subject ? `Disciplina: ${subject.name}` : null,
+      `Status: ${activityStatusLabels[activity.status] ?? activity.status}`,
+      activity.description,
+      activity.notes ? `Observações: ${activity.notes}` : null,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+
+    const payload = {
+      title: activity.title,
+      description,
+      category: "faculdade",
+      location: null,
+      start_at: startDate.toISOString(),
+      end_at: endDate.toISOString(),
+      all_day: isDateOnly,
+      academic_activity_id: activity.id,
+    };
+
+    // Verifica se já existe um compromisso vinculado.
+    const { data: existingEvent, error: searchError } = await supabase
+      .from("agenda_events")
+      .select("id")
+      .eq("academic_activity_id", activity.id)
+      .maybeSingle();
+
+    if (searchError) throw searchError;
+
+    if (existingEvent) {
+      const { error } = await supabase
+        .from("agenda_events")
+        .update({
+          ...payload,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", existingEvent.id);
+
+      if (error) throw error;
+    } else {
+      const { error } = await supabase
+        .from("agenda_events")
+        .insert(payload);
+
+      if (error) throw error;
+    }
+  };
+
+  const removeActivityFromAgenda = async (
+    activityId: string
+  ): Promise<void> => {
+    const { error } = await supabase
+      .from("agenda_events")
+      .delete()
+      .eq("academic_activity_id", activityId);
+
+    if (error) throw error;
+  };
+
+  // =====================================================
+  // DISCIPLINAS
   // =====================================================
 
   const createSubject = async (input: SubjectInput) => {
@@ -130,12 +246,15 @@ export function useFaculty() {
   // =====================================================
 
   const createActivity = async (input: ActivityInput) => {
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from("academic_activities")
-      .insert(input);
+      .insert(input)
+      .select("*")
+      .single();
 
     if (error) throw error;
 
+    await syncActivityWithAgenda(data as AcademicActivity);
     await loadFaculty();
   };
 
@@ -143,17 +262,23 @@ export function useFaculty() {
     id: string,
     input: Partial<ActivityInput>
   ) => {
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from("academic_activities")
       .update(input)
-      .eq("id", id);
+      .eq("id", id)
+      .select("*")
+      .single();
 
     if (error) throw error;
 
+    await syncActivityWithAgenda(data as AcademicActivity);
     await loadFaculty();
   };
 
   const deleteActivity = async (id: string) => {
+    // Primeiro remove o compromisso vinculado.
+    await removeActivityFromAgenda(id);
+
     const { error } = await supabase
       .from("academic_activities")
       .delete()
