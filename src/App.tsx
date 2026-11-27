@@ -10,6 +10,8 @@ import Tasks from "./features/tasks/Tasks";
 import Routine from "./features/routine/Routine";
 import Finance from "./features/finance/Finance";
 import Faculty from "./features/faculty/Faculty";
+import Library from "./features/library/Library";
+import Trips from "./features/trips/Trips";
 
 const pageTitles: Record<string, string> = {
   Dashboard: "Dashboard",
@@ -93,6 +95,10 @@ export default function App() {
   <Finance />
 ) : activePage === "Faculdade" ? (
   <Faculty />
+) : activePage === "Biblioteca" ? (
+  <Library />
+) : activePage === "Viagens" ? (
+  <Trips />
 ) : (
   <div className="rounded-2xl border border-white/10 bg-white/5 p-6">
     <h2 className="text-lg font-semibold text-white">
