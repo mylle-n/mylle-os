@@ -10,10 +10,14 @@ import {
   RefreshCw,
   Power,
 } from "lucide-react";
+
 import Transactions from "./Transactions";
-import CardPurchases from "./CardPurchases";
 import CardInvoices from "./CardInvoices";
 import Loans from "./Loans";
+import {
+  useFinanceSummary,
+  notifyFinanceDataChanged,
+} from "./hooks/useFinanceSummary";
 
 type Account = {
   id: string;
@@ -94,6 +98,8 @@ const formatDate = (date: Date) =>
   });
 
 export default function Finance() {
+  const financeSummary = useFinanceSummary();
+
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [cards, setCards] = useState<CreditCardData[]>([]);
   const [loading, setLoading] = useState(true);
@@ -198,6 +204,7 @@ export default function Finance() {
       });
       setSuccess("Conta cadastrada com sucesso!");
       await loadData();
+      notifyFinanceDataChanged();
     }
 
     setSaving(false);
@@ -269,6 +276,7 @@ export default function Finance() {
       });
       setSuccess("Cartão cadastrado com sucesso!");
       await loadData();
+      notifyFinanceDataChanged(); 
     }
 
     setSaving(false);
@@ -288,6 +296,7 @@ export default function Finance() {
     } else {
       setSuccess("Status da conta atualizado.");
       await loadData();
+      notifyFinanceDataChanged();
     }
   };
 
@@ -305,18 +314,13 @@ export default function Finance() {
     } else {
       setSuccess("Status do cartão atualizado.");
       await loadData();
+      notifyFinanceDataChanged();
     }
   };
 
-  const activeAccounts = accounts.filter((account) => account.is_active);
-  const activeCards = cards.filter((card) => card.is_active);
 
-  const totalOpeningBalance = activeAccounts.reduce(
-    (total, account) => total + Number(account.opening_balance || 0),
-    0
-  );
 
-  if (loading) {
+  if (loading || financeSummary.loading) {
     return (
       <div className="flex min-h-[300px] items-center justify-center">
         <RefreshCw className="animate-spin text-primary" size={24} />
@@ -345,9 +349,9 @@ export default function Finance() {
         </button>
       </div>
 
-      {error && (
+      {(error || financeSummary.error) && (
         <div className="rounded-xl border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-red-300">
-          {error}
+          {error || financeSummary.error}
         </div>
       )}
 
@@ -357,47 +361,94 @@ export default function Finance() {
         </div>
       )}
 
-      {/* RESUMO */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        <div className="rounded-2xl border border-border bg-surface p-5">
-          <div className="flex items-center justify-between">
-            <p className="text-sm text-muted">Saldo inicial cadastrado</p>
-            <Wallet className="text-primary" size={20} />
-          </div>
-          <p className="mt-3 text-2xl font-semibold text-foreground">
-            {formatCurrency(totalOpeningBalance)}
-          </p>
-          <p className="mt-1 text-xs text-muted">
-            Soma dos saldos iniciais das contas ativas
+      
+      {/* RESUMO FINANCEIRO */}
+      <section className="space-y-4">
+        <div>
+          <h3 className="font-semibold text-foreground">
+            Minha disponibilidade financeira
+          </h3>
+          <p className="text-xs text-muted">
+            Valores atualizados com base nas contas, movimentações e faturas.
           </p>
         </div>
 
-        <div className="rounded-2xl border border-border bg-surface p-5">
-          <div className="flex items-center justify-between">
-            <p className="text-sm text-muted">Contas ativas</p>
-            <Landmark className="text-secondary" size={20} />
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="rounded-2xl border border-border bg-surface p-5">
+            <div className="flex items-center justify-between">
+              <p className="text-sm text-muted">Dinheiro disponível</p>
+              <Wallet className="text-primary" size={20} />
+            </div>
+            <p className="mt-3 text-2xl font-semibold text-foreground">
+              {formatCurrency(financeSummary.cashBalance)}
+            </p>
+            <p className="mt-1 text-xs text-muted">
+              Saldo real de todas as suas contas e fontes.
+            </p>
           </div>
-          <p className="mt-3 text-2xl font-semibold text-foreground">
-            {activeAccounts.length}
-          </p>
-          <p className="mt-1 text-xs text-muted">
-            De {accounts.length} contas cadastradas
-          </p>
+
+          <div className="rounded-2xl border border-border bg-surface p-5">
+            <div className="flex items-center justify-between">
+              <p className="text-sm text-muted">Crédito disponível</p>
+              <CreditCard className="text-secondary" size={20} />
+            </div>
+            <p className="mt-3 text-2xl font-semibold text-foreground">
+              {formatCurrency(financeSummary.totalAvailableCredit)}
+            </p>
+            <p className="mt-1 text-xs text-muted">
+              Limites livres somados dos cartões ativos.
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-primary/30 bg-primary/5 p-5 sm:col-span-2 xl:col-span-1">
+            <div className="flex items-center justify-between">
+              <p className="text-sm text-muted">Poder de compra total</p>
+              <Landmark className="text-primary" size={20} />
+            </div>
+            <p className="mt-3 text-2xl font-semibold text-foreground">
+              {formatCurrency(financeSummary.purchasingPower)}
+            </p>
+            <p className="mt-1 text-xs text-muted">
+              Dinheiro disponível + crédito disponível.
+            </p>
+          </div>
         </div>
 
-        <div className="rounded-2xl border border-border bg-surface p-5">
-          <div className="flex items-center justify-between">
-            <p className="text-sm text-muted">Cartões ativos</p>
-            <CreditCard className="text-secondary" size={20} />
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="rounded-xl border border-border bg-surface p-4">
+            <p className="text-xs text-muted">Entradas neste mês</p>
+            <p className="mt-1 text-lg font-semibold text-green-400">
+              {formatCurrency(financeSummary.monthIncome)}
+            </p>
           </div>
-          <p className="mt-3 text-2xl font-semibold text-foreground">
-            {activeCards.length}
-          </p>
-          <p className="mt-1 text-xs text-muted">
-            De {cards.length} cartões cadastrados
-          </p>
+
+          <div className="rounded-xl border border-border bg-surface p-4">
+            <p className="text-xs text-muted">Despesas neste mês</p>
+            <p className="mt-1 text-lg font-semibold text-red-400">
+              {formatCurrency(financeSummary.monthExpenses)}
+            </p>
+          </div>
         </div>
-      </div>
+
+        <div className="rounded-xl border border-border bg-surface p-4">
+          <div className="flex flex-wrap justify-between gap-2">
+            <div>
+              <p className="text-sm font-medium text-foreground">
+                Limites dos cartões
+              </p>
+              <p className="text-xs text-muted">
+                Utilizado: {formatCurrency(financeSummary.totalCreditUsed)}
+              </p>
+            </div>
+            <div className="text-right">
+              <p className="text-xs text-muted">Limite total ativo</p>
+              <p className="font-semibold text-foreground">
+                {formatCurrency(financeSummary.totalCreditLimit)}
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
 
       {/* CONTAS */}
       <section className="grid gap-5 xl:grid-cols-[1fr_1.2fr]">
@@ -523,9 +574,16 @@ export default function Finance() {
                         (type) => type.value === account.account_type
                       )?.label || account.account_type}
                     </p>
-                    <p className="mt-2 text-sm font-semibold text-foreground">
-                      {formatCurrency(Number(account.opening_balance))}
-                    </p>
+                      <p className="mt-2 text-sm font-semibold text-foreground">
+                        {formatCurrency(
+                          financeSummary.accounts.find(
+                            (item) => item.id === account.id
+                          )?.current_balance ?? Number(account.opening_balance)
+                        )}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-muted">
+                        Saldo atual
+                      </p>
                   </div>
 
                   <button
@@ -752,15 +810,36 @@ export default function Finance() {
                       </button>
                     </div>
 
-                    <div className="mt-4">
+                    <div className="mt-4 grid grid-cols-2 gap-3">
+                    <div>
                       <p className="text-xs text-muted">Limite total</p>
-                      <p className="mt-1 text-lg font-semibold text-foreground">
+                      <p className="mt-1 text-base font-semibold text-foreground">
                         {formatCurrency(Number(card.credit_limit))}
                       </p>
-                      <p className="mt-1 text-xs text-muted">
-                        O limite disponível será calculado após os lançamentos.
+                    </div>
+
+                    <div>
+                      <p className="text-xs text-muted">Disponível</p>
+                      <p className="mt-1 text-base font-semibold text-green-400">
+                        {formatCurrency(
+                          financeSummary.cards.find(
+                            (item) => item.id === card.id
+                          )?.available ?? 0
+                        )}
                       </p>
                     </div>
+
+                    <div className="col-span-2">
+                      <p className="text-xs text-muted">
+                        Utilizado:{" "}
+                        {formatCurrency(
+                          financeSummary.cards.find(
+                            (item) => item.id === card.id
+                          )?.used ?? 0
+                        )}
+                      </p>
+                    </div>
+                  </div>
 
                     <div className="mt-4 grid grid-cols-2 gap-3">
                       <div className="rounded-lg border border-border p-3">
@@ -802,8 +881,6 @@ export default function Finance() {
       </section>
 
         <CardInvoices />
-
-        <CardPurchases />
 
         <Loans />
 

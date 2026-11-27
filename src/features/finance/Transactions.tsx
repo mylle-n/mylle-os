@@ -1,18 +1,29 @@
-
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { supabase } from "../../lib/supabase";
+import { notifyFinanceDataChanged } from "./hooks/useFinanceSummary";
 import {
   ArrowDownLeft,
   ArrowUpRight,
   ArrowLeftRight,
   Trash2,
   RefreshCw,
+  CreditCard,
+  Wallet,
 } from "lucide-react";
 
 type Account = {
   id: string;
   name: string;
   is_active: boolean;
+};
+
+type CreditCardData = {
+  id: string;
+  name: string;
+  owner_name: string;
+  credit_limit: number;
+  closing_day: number;
+  due_day: number;
 };
 
 type Transaction = {
@@ -24,7 +35,13 @@ type Transaction = {
   transaction_date: string;
   notes: string | null;
   account_id: string | null;
+  credit_card_id: string | null;
+  invoice_id: string | null;
+  purchase_plan_id: string | null;
+  installment_number: number | null;
+  installment_count: number | null;
   transfer_group_id: string | null;
+  credit_cards: { name: string } | null;
 };
 
 const CATEGORIES = [
@@ -38,7 +55,6 @@ const CATEGORIES = [
   { value: "compras", label: "Compras" },
   { value: "salario", label: "Salário" },
   { value: "pensao", label: "Pensão" },
-  { value: "transferencia", label: "Transferência" },
   { value: "outros", label: "Outros" },
 ];
 
@@ -59,8 +75,12 @@ const todayLocal = () => {
 const formatDate = (date: string) =>
   new Date(`${date}T12:00:00`).toLocaleDateString("pt-BR");
 
+const inputClass =
+  "w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground outline-none focus:border-primary";
+
 export default function Transactions() {
   const [accounts, setAccounts] = useState<Account[]>([]);
+  const [cards, setCards] = useState<CreditCardData[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -69,12 +89,15 @@ export default function Transactions() {
 
   const [form, setForm] = useState({
     type: "saida" as "entrada" | "saida" | "transferencia",
+    payment_method: "conta" as "conta" | "credito",
     description: "",
     amount: "",
     category: "outros",
     date: todayLocal(),
     account_id: "",
     destination_account_id: "",
+    credit_card_id: "",
+    installment_count: "1",
     notes: "",
   });
 
@@ -82,7 +105,11 @@ export default function Transactions() {
     setLoading(true);
     setError("");
 
-    const [accountsResult, transactionsResult] = await Promise.all([
+    const [
+      accountsResult,
+      cardsResult,
+      transactionsResult,
+    ] = await Promise.all([
       supabase
         .from("financial_accounts")
         .select("id, name, is_active")
@@ -90,22 +117,51 @@ export default function Transactions() {
         .order("name"),
 
       supabase
+        .from("credit_cards")
+        .select(
+          "id, name, owner_name, credit_limit, closing_day, due_day"
+        )
+        .eq("is_active", true)
+        .order("name"),
+
+      supabase
         .from("financial_transactions")
-        .select("*")
+        .select(`
+          id,
+          description,
+          amount,
+          transaction_type,
+          category,
+          transaction_date,
+          notes,
+          account_id,
+          credit_card_id,
+          invoice_id,
+          purchase_plan_id,
+          installment_number,
+          installment_count,
+          transfer_group_id,
+          credit_cards(name)
+        `)
         .order("transaction_date", { ascending: false })
         .order("created_at", { ascending: false })
         .limit(50),
     ]);
 
-    if (accountsResult.error || transactionsResult.error) {
-      setError(
-        accountsResult.error?.message ||
-          transactionsResult.error?.message ||
-          "Não foi possível carregar os lançamentos."
-      );
+    const firstError = [
+      accountsResult.error,
+      cardsResult.error,
+      transactionsResult.error,
+    ].find(Boolean);
+
+    if (firstError) {
+      setError(firstError.message);
     } else {
       setAccounts(accountsResult.data || []);
-      setTransactions(transactionsResult.data || []);
+      setCards((cardsResult.data || []) as CreditCardData[]);
+      setTransactions(
+        (transactionsResult.data || []) as unknown as Transaction[]
+      );
     }
 
     setLoading(false);
@@ -121,6 +177,7 @@ export default function Transactions() {
     setSuccess("");
 
     const amount = Number(form.amount.replace(",", "."));
+    const installments = Number(form.installment_count);
 
     if (!form.description.trim()) {
       setError("Informe a descrição do lançamento.");
@@ -132,29 +189,47 @@ export default function Transactions() {
       return;
     }
 
-    if (!form.account_id) {
-      setError("Selecione uma conta.");
-      return;
+    if (form.type === "transferencia") {
+      if (!form.account_id || !form.destination_account_id) {
+        setError("Selecione as contas de origem e destino.");
+        return;
+      }
+
+      if (form.account_id === form.destination_account_id) {
+        setError("As contas de origem e destino precisam ser diferentes.");
+        return;
+      }
+    } else if (form.type === "entrada") {
+      if (!form.account_id) {
+        setError("Selecione a conta que receberá a entrada.");
+        return;
+      }
+    } else if (form.payment_method === "conta") {
+      if (!form.account_id) {
+        setError("Selecione a conta de pagamento.");
+        return;
+      }
+    } else {
+      if (!form.credit_card_id) {
+        setError("Selecione o cartão utilizado.");
+        return;
+      }
+
+      if (
+        !Number.isInteger(installments) ||
+        installments < 1 ||
+        installments > 48
+      ) {
+        setError("Escolha entre 1 e 48 parcelas.");
+        return;
+      }
     }
 
     if (
       form.type === "transferencia" &&
-      !form.destination_account_id
+      accounts.length < 2
     ) {
-      setError("Selecione a conta de destino.");
-      return;
-    }
-
-    if (
-      form.type === "transferencia" &&
-      form.account_id === form.destination_account_id
-    ) {
-      setError("As contas de origem e destino precisam ser diferentes.");
-      return;
-    }
-
-    if (accounts.length === 0) {
-      setError("Cadastre uma conta antes de registrar movimentações.");
+      setError("Cadastre pelo menos duas contas para transferir.");
       return;
     }
 
@@ -186,7 +261,9 @@ export default function Transactions() {
             transaction_type: "saida",
             category: "transferencia",
             transaction_date: form.date,
-            notes: form.notes.trim() || "Transferência entre contas próprias",
+            notes:
+              form.notes.trim() ||
+              "Transferência entre contas próprias",
             transfer_group_id: transferGroupId,
           },
           {
@@ -197,17 +274,46 @@ export default function Transactions() {
             transaction_type: "entrada",
             category: "transferencia",
             transaction_date: form.date,
-            notes: form.notes.trim() || "Transferência entre contas próprias",
+            notes:
+              form.notes.trim() ||
+              "Transferência entre contas próprias",
             transfer_group_id: transferGroupId,
           },
         ]);
 
-            if (insertError) {
+      if (insertError) {
         setError(insertError.message);
-        } else {
+      } else {
         succeeded = true;
         setSuccess("Transferência registrada com sucesso!");
+      }
+    } else if (
+      form.type === "saida" &&
+      form.payment_method === "credito"
+    ) {
+      const { data, error: rpcError } = await supabase.rpc(
+        "register_credit_card_purchase",
+        {
+          p_credit_card_id: form.credit_card_id,
+          p_description: form.description.trim(),
+          p_total_amount: amount,
+          p_installment_count: installments,
+          p_purchase_date: form.date,
+          p_category: form.category,
+          p_notes: form.notes.trim() || null,
         }
+      );
+
+      if (rpcError) {
+        setError(rpcError.message);
+      } else {
+        succeeded = true;
+        setSuccess(
+          `Compra registrada! ${
+            data?.installments_created ?? installments
+          } parcela(s) criada(s).`
+        );
+      }
     } else {
       const { error: insertError } = await supabase
         .from("financial_transactions")
@@ -222,29 +328,34 @@ export default function Transactions() {
           notes: form.notes.trim() || null,
         });
 
-    if (insertError) {
-  setError(insertError.message);
-} else {
-  succeeded = true;
-  setSuccess(
-    form.type === "entrada"
-      ? "Entrada registrada com sucesso!"
-      : "Despesa registrada com sucesso!"
-  );
-}
+      if (insertError) {
+        setError(insertError.message);
+      } else {
+        succeeded = true;
+        setSuccess(
+          form.type === "entrada"
+            ? "Entrada registrada com sucesso!"
+            : "Despesa registrada com sucesso!"
+        );
+      }
     }
 
     if (succeeded) {
       setForm({
         type: "saida",
+        payment_method: "conta",
         description: "",
         amount: "",
         category: "outros",
         date: todayLocal(),
         account_id: "",
         destination_account_id: "",
+        credit_card_id: "",
+        installment_count: "1",
         notes: "",
       });
+
+      notifyFinanceDataChanged();
       await loadData();
     }
 
@@ -252,6 +363,13 @@ export default function Transactions() {
   };
 
   const deleteTransaction = async (transaction: Transaction) => {
+    if (transaction.purchase_plan_id) {
+      setError(
+        "Esta parcela pertence a uma compra parcelada. Para evitar inconsistências nas faturas, a exclusão de compras parceladas será disponibilizada em uma função própria."
+      );
+      return;
+    }
+
     const confirmed = window.confirm(
       transaction.transfer_group_id
         ? "Essa movimentação faz parte de uma transferência. Deseja excluir os dois lados?"
@@ -266,7 +384,10 @@ export default function Transactions() {
     let query = supabase.from("financial_transactions").delete();
 
     if (transaction.transfer_group_id) {
-      query = query.eq("transfer_group_id", transaction.transfer_group_id);
+      query = query.eq(
+        "transfer_group_id",
+        transaction.transfer_group_id
+      );
     } else {
       query = query.eq("id", transaction.id);
     }
@@ -277,6 +398,7 @@ export default function Transactions() {
       setError(deleteError.message);
     } else {
       setSuccess("Lançamento excluído com sucesso.");
+      notifyFinanceDataChanged();
       await loadData();
     }
   };
@@ -297,15 +419,32 @@ export default function Transactions() {
         transaction.transaction_type === "entrada" &&
         transaction.category !== "transferencia"
     )
-    .reduce((total, transaction) => total + Number(transaction.amount), 0);
+    .reduce(
+      (total, transaction) => total + Number(transaction.amount),
+      0
+    );
 
   const totalExpenses = transactions
     .filter(
       (transaction) =>
         transaction.transaction_type === "saida" &&
-        transaction.category !== "transferencia"
+        ![
+          "transferencia",
+          "pagamento_fatura",
+          "pagamento_emprestimo",
+        ].includes(transaction.category)
     )
-    .reduce((total, transaction) => total + Number(transaction.amount), 0);
+    .reduce(
+      (total, transaction) => total + Number(transaction.amount),
+      0
+    );
+
+  const selectedCard = cards.find(
+    (card) => card.id === form.credit_card_id
+  );
+
+  const isCreditPurchase =
+    form.type === "saida" && form.payment_method === "credito";
 
   return (
     <section className="space-y-5">
@@ -314,7 +453,7 @@ export default function Transactions() {
           Lançamentos
         </h3>
         <p className="mt-1 text-sm text-muted">
-          Registre entradas, despesas e transferências entre contas.
+          Registre entradas, despesas, compras no crédito e transferências.
         </p>
       </div>
 
@@ -353,7 +492,7 @@ export default function Transactions() {
             {formatCurrency(totalExpenses)}
           </p>
           <p className="mt-1 text-xs text-muted">
-            Soma dos últimos 50 lançamentos carregados
+            Inclui compras no crédito; exclui pagamentos de dívidas
           </p>
         </div>
       </div>
@@ -393,6 +532,54 @@ export default function Transactions() {
             ))}
           </div>
 
+          {form.type === "saida" && (
+            <div className="mb-4">
+              <label className="mb-2 block text-sm text-muted">
+                Forma de pagamento
+              </label>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setForm({
+                      ...form,
+                      payment_method: "conta",
+                      credit_card_id: "",
+                    })
+                  }
+                  className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-3 text-sm transition ${
+                    form.payment_method === "conta"
+                      ? "border-primary bg-primary/15 text-foreground"
+                      : "border-border bg-background text-muted"
+                  }`}
+                >
+                  <Wallet size={17} />
+                  Conta / débito
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setForm({
+                      ...form,
+                      payment_method: "credito",
+                      account_id: "",
+                    })
+                  }
+                  className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-3 text-sm transition ${
+                    form.payment_method === "credito"
+                      ? "border-primary bg-primary/15 text-foreground"
+                      : "border-border bg-background text-muted"
+                  }`}
+                >
+                  <CreditCard size={17} />
+                  Crédito
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="space-y-4">
             <div>
               <label className="mb-1.5 block text-sm text-muted">
@@ -404,14 +591,14 @@ export default function Transactions() {
                   setForm({ ...form, description: event.target.value })
                 }
                 placeholder="Ex.: Compra no supermercado"
-                className="w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground outline-none focus:border-primary"
+                className={inputClass}
                 required
               />
             </div>
 
             <div>
               <label className="mb-1.5 block text-sm text-muted">
-                Valor (R$)
+                {isCreditPurchase ? "Valor total da compra (R$)" : "Valor (R$)"}
               </label>
               <input
                 value={form.amount}
@@ -422,35 +609,132 @@ export default function Transactions() {
                 min="0.01"
                 step="0.01"
                 placeholder="0,00"
-                className="w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground outline-none focus:border-primary"
+                className={inputClass}
                 required
               />
             </div>
 
-            <div>
-              <label className="mb-1.5 block text-sm text-muted">
-                {form.type === "transferencia"
-                  ? "Conta de origem"
-                  : form.type === "entrada"
-                    ? "Conta de destino"
-                    : "Conta de pagamento"}
-              </label>
-              <select
-                value={form.account_id}
-                onChange={(event) =>
-                  setForm({ ...form, account_id: event.target.value })
-                }
-                className="w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground outline-none focus:border-primary"
-                required
-              >
-                <option value="">Selecione uma conta</option>
-                {accounts.map((account) => (
-                  <option key={account.id} value={account.id}>
-                    {account.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {isCreditPurchase && (
+              <>
+                <div>
+                  <label className="mb-1.5 block text-sm text-muted">
+                    Cartão utilizado
+                  </label>
+                  <select
+                    value={form.credit_card_id}
+                    onChange={(event) =>
+                      setForm({
+                        ...form,
+                        credit_card_id: event.target.value,
+                      })
+                    }
+                    className={inputClass}
+                    required
+                  >
+                    <option value="">Selecione um cartão</option>
+                    {cards.map((card) => (
+                      <option key={card.id} value={card.id}>
+                        {card.name} — {card.owner_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {selectedCard && (
+                  <div className="rounded-xl border border-border bg-background p-3 text-sm">
+                    <p className="font-medium text-foreground">
+                      {selectedCard.name}
+                    </p>
+                    <p className="mt-1 text-xs text-muted">
+                      Titular: {selectedCard.owner_name}
+                    </p>
+                    <p className="text-xs text-muted">
+                      Fecha dia {selectedCard.closing_day} · Vence dia{" "}
+                      {selectedCard.due_day}
+                    </p>
+                    <p className="mt-1 text-xs text-muted">
+                      Limite cadastrado:{" "}
+                      {formatCurrency(Number(selectedCard.credit_limit))}
+                    </p>
+                  </div>
+                )}
+
+                <div>
+                  <label className="mb-1.5 block text-sm text-muted">
+                    Número de parcelas
+                  </label>
+                  <select
+                    value={form.installment_count}
+                    onChange={(event) =>
+                      setForm({
+                        ...form,
+                        installment_count: event.target.value,
+                      })
+                    }
+                    className={inputClass}
+                  >
+                    {Array.from({ length: 48 }, (_, index) => index + 1).map(
+                      (number) => (
+                        <option key={number} value={number}>
+                          {number}x {number === 1 ? "(à vista)" : ""}
+                        </option>
+                      )
+                    )}
+                  </select>
+                </div>
+              </>
+            )}
+
+            {form.type !== "transferencia" && (
+              <div>
+                <label className="mb-1.5 block text-sm text-muted">
+                  Categoria
+                </label>
+                <select
+                  value={form.category}
+                  onChange={(event) =>
+                    setForm({ ...form, category: event.target.value })
+                  }
+                  className={inputClass}
+                >
+                  {CATEGORIES.map((category) => (
+                    <option key={category.value} value={category.value}>
+                      {category.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {(form.type === "entrada" ||
+              form.type === "transferencia" ||
+              (form.type === "saida" &&
+                form.payment_method === "conta")) && (
+              <div>
+                <label className="mb-1.5 block text-sm text-muted">
+                  {form.type === "transferencia"
+                    ? "Conta de origem"
+                    : form.type === "entrada"
+                      ? "Conta de destino"
+                      : "Conta de pagamento"}
+                </label>
+                <select
+                  value={form.account_id}
+                  onChange={(event) =>
+                    setForm({ ...form, account_id: event.target.value })
+                  }
+                  className={inputClass}
+                  required
+                >
+                  <option value="">Selecione uma conta</option>
+                  {accounts.map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {account.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             {form.type === "transferencia" && (
               <div>
@@ -465,7 +749,7 @@ export default function Transactions() {
                       destination_account_id: event.target.value,
                     })
                   }
-                  className="w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground outline-none focus:border-primary"
+                  className={inputClass}
                   required
                 >
                   <option value="">Selecione uma conta</option>
@@ -480,30 +764,9 @@ export default function Transactions() {
               </div>
             )}
 
-            {form.type !== "transferencia" && (
-              <div>
-                <label className="mb-1.5 block text-sm text-muted">
-                  Categoria
-                </label>
-                <select
-                  value={form.category}
-                  onChange={(event) =>
-                    setForm({ ...form, category: event.target.value })
-                  }
-                  className="w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground outline-none focus:border-primary"
-                >
-                  {CATEGORIES.map((category) => (
-                    <option key={category.value} value={category.value}>
-                      {category.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
             <div>
               <label className="mb-1.5 block text-sm text-muted">
-                Data
+                {isCreditPurchase ? "Data da compra" : "Data"}
               </label>
               <input
                 type="date"
@@ -511,10 +774,32 @@ export default function Transactions() {
                 onChange={(event) =>
                   setForm({ ...form, date: event.target.value })
                 }
-                className="w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground outline-none focus:border-primary"
+                className={inputClass}
                 required
               />
             </div>
+
+            {isCreditPurchase &&
+              form.amount &&
+              Number(form.amount) > 0 && (
+                <div className="rounded-xl border border-border bg-background p-3">
+                  <p className="text-sm text-muted">Prévia da compra</p>
+                  <p className="mt-1 text-lg font-semibold text-foreground">
+                    {formatCurrency(Number(form.amount))}
+                  </p>
+                  <p className="text-sm text-muted">
+                    {form.installment_count}x de aproximadamente{" "}
+                    {formatCurrency(
+                      Number(form.amount) /
+                        Number(form.installment_count)
+                    )}
+                  </p>
+                  <p className="mt-1 text-xs text-muted">
+                    A distribuição será ajustada em centavos para que a soma
+                    das parcelas corresponda exatamente ao valor total.
+                  </p>
+                </div>
+              )}
 
             <div>
               <label className="mb-1.5 block text-sm text-muted">
@@ -527,17 +812,35 @@ export default function Transactions() {
                 }
                 rows={2}
                 placeholder="Detalhes adicionais..."
-                className="w-full resize-none rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground outline-none focus:border-primary"
+                className={`${inputClass} resize-none`}
               />
             </div>
 
             <button
               type="submit"
-              disabled={saving || accounts.length === 0}
+              disabled={
+                saving ||
+                (form.type === "saida" &&
+                  form.payment_method === "credito" &&
+                  cards.length === 0) ||
+                (form.type !== "saida" && accounts.length === 0) ||
+                (form.type === "saida" &&
+                  form.payment_method === "conta" &&
+                  accounts.length === 0)
+              }
               className="w-full rounded-xl bg-primary px-4 py-3 text-sm font-medium text-white transition hover:opacity-90 disabled:opacity-50"
             >
               {saving ? "Salvando..." : "Registrar lançamento"}
             </button>
+
+            {form.type === "saida" &&
+              form.payment_method === "credito" &&
+              cards.length === 0 && (
+                <p className="text-center text-xs text-muted">
+                  Cadastre e ative um cartão antes de registrar compras no
+                  crédito.
+                </p>
+              )}
           </div>
         </form>
 
@@ -576,11 +879,18 @@ export default function Transactions() {
                 const isTransfer = Boolean(transaction.transfer_group_id);
                 const isIncome =
                   transaction.transaction_type === "entrada";
+                const isCredit = Boolean(transaction.credit_card_id);
 
                 const categoryLabel =
                   CATEGORIES.find(
                     (category) => category.value === transaction.category
                   )?.label || transaction.category;
+
+                const paymentLabel = isTransfer
+                  ? "Transferência interna"
+                  : isCredit
+                    ? `Crédito · ${transaction.credit_cards?.name || "Cartão"}`
+                    : categoryLabel;
 
                 return (
                   <div
@@ -611,14 +921,17 @@ export default function Transactions() {
                           {transaction.description}
                         </p>
                         <p className="mt-1 text-xs text-muted">
-                          {isTransfer
-                            ? "Transferência interna"
-                            : categoryLabel}
+                          {paymentLabel}
                           {" · "}
                           {formatDate(transaction.transaction_date)}
                         </p>
                         <p className="mt-1 truncate text-xs text-muted">
-                          {accountName(transaction.account_id)}
+                          {isCredit
+                            ? transaction.installment_count &&
+                              transaction.installment_count > 1
+                              ? `Parcela ${transaction.installment_number}/${transaction.installment_count}`
+                              : "Compra à vista no crédito"
+                            : accountName(transaction.account_id)}
                         </p>
                       </div>
                     </div>
@@ -633,18 +946,18 @@ export default function Transactions() {
                               : "text-danger"
                         }`}
                       >
-                        {isTransfer
-                          ? "Transf."
-                          : isIncome
-                            ? "+"
-                            : "-"}
+                        {isTransfer ? "Transf. " : isIncome ? "+" : "-"}
                         {formatCurrency(Number(transaction.amount))}
                       </span>
 
                       <button
                         type="button"
                         onClick={() => deleteTransaction(transaction)}
-                        title="Excluir lançamento"
+                        title={
+                          transaction.purchase_plan_id
+                            ? "Exclusão individual de parcela indisponível"
+                            : "Excluir lançamento"
+                        }
                         className="rounded-lg p-2 text-muted transition hover:bg-danger/10 hover:text-danger"
                       >
                         <Trash2 size={15} />
