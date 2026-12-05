@@ -19,6 +19,12 @@ export type MarathonStatus =
   | "concluida"
   | "pausada";
 
+export type BookSize =
+  | "pequeno"
+  | "medio"
+  | "grande"
+  | "grandao";
+
 export interface LibraryItem {
   id: string;
   user_id: string;
@@ -27,6 +33,8 @@ export interface LibraryItem {
   creator: string | null;
   description: string | null;
   cover_url: string | null;
+  genre: string | null;
+  genres: string[];
   status: LibraryStatus;
   added_at: string;
   started_at: string | null;
@@ -61,12 +69,25 @@ export interface LibraryMarathonItem {
   created_at: string;
 }
 
+export interface LibraryReadingLog {
+  id: string;
+  user_id: string;
+  item_id: string;
+  reading_date: string;
+  pages_read: number;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface LibraryItemInput {
   title: string;
   media_type: MediaType;
   creator?: string | null;
   description?: string | null;
   cover_url?: string | null;
+  genre?: string | null;
+  genres?: string[];
   status?: LibraryStatus;
   added_at?: string;
   started_at?: string | null;
@@ -90,6 +111,30 @@ export interface MarathonItemInput {
   marathon_id: string;
   item_id: string;
   sort_order?: number;
+}
+
+export interface LibraryReadingLogInput {
+  item_id: string;
+  reading_date: string;
+  pages_read: number;
+  notes?: string | null;
+}
+
+export interface LibraryGenreStats {
+  genre: string;
+  pages: number;
+}
+
+export interface LibraryMonthlyStats {
+  year: number;
+  month: number;
+  daysInMonth: number;
+  totalPages: number;
+  readingDays: number;
+  averagePagesPerDay: number;
+  averagePagesPerReadingDay: number;
+  completedBooks: number;
+  genreBreakdown: LibraryGenreStats[];
 }
 
 export interface MarathonWithItems extends LibraryMarathon {

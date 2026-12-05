@@ -23,6 +23,9 @@ import {
 } from "lucide-react";
 
 import { useLibrary } from "./hooks/useLibrary";
+import LibraryInsights from "./components/LibraryInsights";
+import MediaRoulette from "./components/MediaRoulette";
+import GenreTagInput from "./components/GenreTagInput";
 
 import type {
   LibraryItem,
@@ -74,12 +77,15 @@ const marathonStatusLabels: Record<MarathonStatus, string> = {
   pausada: "Pausada",
 };
 
+
 const emptyItemForm: LibraryItemInput = {
   title: "",
   media_type: "livro",
   creator: "",
   description: "",
   cover_url: "",
+  genre: "",
+  genres: [],
   status: "planejado",
   added_at: new Date().toISOString().slice(0, 10),
   started_at: null,
@@ -90,6 +96,7 @@ const emptyItemForm: LibraryItemInput = {
   rating: null,
   notes: "",
 };
+
 
 function formatDate(date: string | null) {
   if (!date) return "—";
@@ -106,37 +113,88 @@ function getProgressPercentage(item: LibraryItem) {
   );
 }
 
+
+function getBookSize(pages: number | null): {
+  label: string;
+  value: "pequeno" | "medio" | "grande" | "grandao";
+  color: string;
+} | null {
+  if (!pages || pages <= 0) return null;
+
+  if (pages < 100) {
+    return {
+      label: "Pequeno",
+      value: "pequeno",
+      color: "border-sky-500/30 bg-sky-500/10 text-sky-300",
+    };
+  }
+
+  if (pages < 250) {
+    return {
+      label: "Médio",
+      value: "medio",
+      color: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
+    };
+  }
+
+  if (pages <= 400) {
+    return {
+      label: "Grande",
+      value: "grande",
+      color: "border-amber-500/30 bg-amber-500/10 text-amber-300",
+    };
+  }
+
+  return {
+    label: "Grandão",
+    value: "grandao",
+    color: "border-fuchsia-500/30 bg-fuchsia-500/10 text-fuchsia-300",
+  };
+}
+
+
 // =====================================================
 // COMPONENTE PRINCIPAL
 // =====================================================
 
 export default function Library() {
   const {
-    items,
-    marathons,
-    loading,
-    error,
-    statistics,
-    createItem,
-    updateItem,
-    deleteItem,
-    changeItemStatus,
-    createMarathon,
-    updateMarathon,
-    deleteMarathon,
-    changeMarathonStatus,
-    addItemToMarathon,
-    removeItemFromMarathon,
-    getMarathonItems,
-    getElapsedDays,
-  } = useLibrary();
+  items,
+  marathons,
+  readingLogs,
+  loading,
+  error,
+  statistics,
+  createItem,
+  updateItem,
+  deleteItem,
+  changeItemStatus,
+  saveReadingLog,
+  deleteReadingLog,
+  getBookPagesRead,
+  getBookReadingLogs,
+  createMarathon,
+  updateMarathon,
+  deleteMarathon,
+  changeMarathonStatus,
+  addItemToMarathon,
+  removeItemFromMarathon,
+  getMarathonItems,
+  getElapsedDays,
+} = useLibrary();
 
   const [activeSection, setActiveSection] = useState<
     MediaType | "maratonas"
   >("livro");
 
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("todos");
+
+const [search, setSearch] = useState("");
+const [statusFilter, setStatusFilter] = useState("todos");
+
+const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
+const [sizeFilter, setSizeFilter] = useState("todos");
+const [ratingFilter, setRatingFilter] = useState("todos");
+
 
   const [itemModalOpen, setItemModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<LibraryItem | null>(null);
@@ -156,24 +214,96 @@ export default function Library() {
   );
 
   const [saving, setSaving] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
+const [actionError, setActionError] = useState<string | null>(null);
 
-  const filteredItems = useMemo(() => {
-    return items.filter((item) => {
-      const matchesSection = item.media_type === activeSection;
+const [readingDate, setReadingDate] = useState(
+  new Date().toISOString().slice(0, 10)
+);
+const [readingPages, setReadingPages] = useState("");
+const [readingNotes, setReadingNotes] = useState("");
+const [readingSaving, setReadingSaving] = useState(false);
+const [readingError, setReadingError] = useState<string | null>(null);
+const [editingReadingLogId, setEditingReadingLogId] = useState<
+  string | null
+>(null);
 
-      const searchText = search.trim().toLowerCase();
-      const matchesSearch =
-        !searchText ||
-        item.title.toLowerCase().includes(searchText) ||
-        (item.creator ?? "").toLowerCase().includes(searchText);
 
-      const matchesStatus =
-        statusFilter === "todos" || item.status === statusFilter;
+const availableGenres = useMemo(() => {
+  const genres = items
+    .filter((item) => item.media_type === "livro")
+    .flatMap((item) =>
+      item.genres?.length
+        ? item.genres
+        : item.genre
+          ? [item.genre]
+          : []
+    );
 
+  return [...new Set(genres)].sort((a, b) =>
+    a.localeCompare(b, "pt-BR")
+  );
+}, [items]);
+
+const filteredItems = useMemo(() => {
+  return items.filter((item) => {
+    const matchesSection = item.media_type === activeSection;
+
+    const searchText = search.trim().toLowerCase();
+
+    const matchesSearch =
+      !searchText ||
+      item.title.toLowerCase().includes(searchText) ||
+      (item.creator ?? "").toLowerCase().includes(searchText);
+
+    const matchesStatus =
+      statusFilter === "todos" || item.status === statusFilter;
+
+    if (activeSection !== "livro") {
       return matchesSection && matchesSearch && matchesStatus;
-    });
-  }, [items, activeSection, search, statusFilter]);
+    }
+
+    const itemGenres = item.genres?.length
+      ? item.genres
+      : item.genre
+        ? [item.genre]
+        : [];
+
+    const matchesGenres =
+      selectedGenres.length === 0 ||
+      selectedGenres.some((genre) => itemGenres.includes(genre));
+
+    const bookSize = getBookSize(item.progress_total);
+
+    const matchesSize =
+      sizeFilter === "todos" || bookSize?.value === sizeFilter;
+
+    const matchesRating =
+      ratingFilter === "todos"
+        ? true
+        : ratingFilter === "sem_avaliacao"
+          ? item.rating === null
+          : item.rating !== null &&
+            item.rating >= Number(ratingFilter);
+
+    return (
+      matchesSection &&
+      matchesSearch &&
+      matchesStatus &&
+      matchesGenres &&
+      matchesSize &&
+      matchesRating
+    );
+  });
+}, [
+  items,
+  activeSection,
+  search,
+  statusFilter,
+  selectedGenres,
+  sizeFilter,
+  ratingFilter,
+]);
+
 
   const openNewItem = () => {
     setEditingItem(null);
@@ -187,22 +317,30 @@ export default function Library() {
 
   const openEditItem = (item: LibraryItem) => {
     setEditingItem(item);
-    setItemForm({
-      title: item.title,
-      media_type: item.media_type,
-      creator: item.creator ?? "",
-      description: item.description ?? "",
-      cover_url: item.cover_url ?? "",
-      status: item.status,
-      added_at: item.added_at,
-      started_at: item.started_at,
-      completed_at: item.completed_at,
-      progress_current: item.progress_current,
-      progress_total: item.progress_total,
-      progress_label: item.progress_label ?? "",
-      rating: item.rating,
-      notes: item.notes ?? "",
-    });
+    
+setItemForm({
+  title: item.title,
+  media_type: item.media_type,
+  creator: item.creator ?? "",
+  description: item.description ?? "",
+  cover_url: item.cover_url ?? "",
+  genre: item.genre ?? "",
+  genres: item.genres?.length
+    ? item.genres
+    : item.genre
+      ? [item.genre]
+      : [],
+  status: item.status,
+  added_at: item.added_at,
+  started_at: item.started_at,
+  completed_at: item.completed_at,
+  progress_current: item.progress_current,
+  progress_total: item.progress_total,
+  progress_label: item.progress_label ?? "",
+  rating: item.rating,
+  notes: item.notes ?? "",
+});
+
     setSelectedItem(null);
     setActionError(null);
     setItemModalOpen(true);
@@ -214,26 +352,56 @@ export default function Library() {
     setActionError(null);
 
     try {
-      const payload: LibraryItemInput = {
-        ...itemForm,
-        title: itemForm.title.trim(),
-        creator: itemForm.creator?.trim() || null,
-        description: itemForm.description?.trim() || null,
-        cover_url: itemForm.cover_url?.trim() || null,
-        progress_label: itemForm.progress_label?.trim() || null,
-        notes: itemForm.notes?.trim() || null,
-        progress_current: Number(itemForm.progress_current) || 0,
-        progress_total:
-          itemForm.progress_total === null ||
-          itemForm.progress_total === undefined ||
-          Number(itemForm.progress_total) <= 0
-            ? null
-            : Number(itemForm.progress_total),
-        rating:
-          itemForm.rating === null || itemForm.rating === undefined
-            ? null
-            : Number(itemForm.rating),
-      };
+      
+const normalizedGenres = [
+  ...new Map(
+    (itemForm.genres ?? [])
+      .map((genre) => genre.trim())
+      .filter(Boolean)
+      .map((genre) => [genre.toLowerCase(), genre])
+  ).values(),
+];
+
+const payload: LibraryItemInput = {
+  ...itemForm,
+  title: itemForm.title.trim(),
+  creator: itemForm.creator?.trim() || null,
+  description: itemForm.description?.trim() || null,
+  cover_url: itemForm.cover_url?.trim() || null,
+
+  genres:
+    itemForm.media_type === "livro"
+      ? normalizedGenres
+      : [],
+
+  // Mantém a primeira etiqueta no campo antigo para compatibilidade.
+  genre:
+    itemForm.media_type === "livro"
+      ? normalizedGenres[0] ?? null
+      : null,
+
+  progress_label:
+    itemForm.media_type === "livro"
+      ? "páginas"
+      : itemForm.progress_label?.trim() || null,
+
+  notes: itemForm.notes?.trim() || null,
+
+  progress_current: Number(itemForm.progress_current) || 0,
+
+  progress_total:
+    itemForm.progress_total === null ||
+    itemForm.progress_total === undefined ||
+    Number(itemForm.progress_total) <= 0
+      ? null
+      : Number(itemForm.progress_total),
+
+  rating:
+    itemForm.rating === null || itemForm.rating === undefined
+      ? null
+      : Number(itemForm.rating),
+};
+
 
       if (editingItem) {
         await updateItem(editingItem.id, payload);
@@ -251,6 +419,78 @@ export default function Library() {
       setSaving(false);
     }
   };
+
+  const handleSaveReading = async (
+  event: React.FormEvent<HTMLFormElement>
+) => {
+  event.preventDefault();
+
+  if (!selectedItem) return;
+
+  setReadingSaving(true);
+  setReadingError(null);
+
+  try {
+await saveReadingLog(
+  {
+    item_id: selectedItem.id,
+    reading_date: readingDate,
+    pages_read: Number(readingPages),
+    notes: readingNotes.trim() || null,
+  },
+  editingReadingLogId ?? undefined
+);
+
+    setReadingPages("");
+    setReadingNotes("");
+    setEditingReadingLogId(null);
+  } catch (err) {
+    setReadingError(
+      err instanceof Error
+        ? err.message
+        : "Não foi possível salvar o registro."
+    );
+  } finally {
+    setReadingSaving(false);
+  }
+};
+
+const handleEditReadingLog = (log: {
+  id: string;
+  reading_date: string;
+  pages_read: number;
+  notes: string | null;
+}) => {
+  setEditingReadingLogId(log.id);
+  setReadingDate(log.reading_date);
+  setReadingPages(String(log.pages_read));
+  setReadingNotes(log.notes ?? "");
+  setReadingError(null);
+};
+
+const handleDeleteReadingLog = async (id: string) => {
+  const confirmed = window.confirm(
+    "Deseja realmente excluir este registro de leitura?"
+  );
+
+  if (!confirmed) return;
+
+  try {
+    await deleteReadingLog(id);
+
+    if (editingReadingLogId === id) {
+      setEditingReadingLogId(null);
+      setReadingPages("");
+      setReadingNotes("");
+    }
+  } catch (err) {
+    window.alert(
+      err instanceof Error
+        ? err.message
+        : "Não foi possível excluir o registro."
+    );
+  }
+};
 
   const handleDeleteItem = async (item: LibraryItem) => {
     const confirmed = window.confirm(
@@ -520,12 +760,15 @@ export default function Library() {
             <button
               key={section.id}
               onClick={() => {
-                setActiveSection(section.id);
-                setSearch("");
-                setStatusFilter("todos");
-                setSelectedItem(null);
-                setSelectedMarathon(null);
-              }}
+              setActiveSection(section.id);
+              setSearch("");
+              setStatusFilter("todos");
+              setSelectedGenres([]);
+              setSizeFilter("todos");
+              setRatingFilter("todos");
+              setSelectedItem(null);
+              setSelectedMarathon(null);
+            }}
               className={`flex shrink-0 items-center gap-2 rounded-xl px-3 py-2.5 text-sm transition ${
                 active
                   ? "bg-violet-600/20 text-violet-200 ring-1 ring-violet-500/30"
@@ -611,57 +854,197 @@ export default function Library() {
             </div>
           )}
         </div>
-      ) : (
+) : (
         <div className="space-y-4">
+          {/* ESTATÍSTICAS DE LEITURA */}
+          {activeSection === "livro" && (
+            <LibraryInsights
+              items={items}
+              readingLogs={readingLogs}
+            />
+          )}
+
+          {/* ROLETA DA BIBLIOTECA */}
+          {activeSection === "livro" && (
+            <MediaRoulette
+              items={items}
+              mediaType="livro"
+              mediaLabel="Livros"
+              onSelect={(item) => setSelectedItem(item)}
+            />
+          )}
+
+
           {/* BUSCA E FILTROS */}
-          <div className="flex flex-col gap-3 sm:flex-row">
-            <div className="relative flex-1">
-              <Search
-                size={17}
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500"
-              />
-              <input
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Buscar por título ou autor..."
-                className="w-full rounded-xl border border-white/[0.08] bg-[#151923] py-3 pl-10 pr-4 text-sm text-white outline-none transition placeholder:text-slate-500 focus:border-violet-500/50"
-              />
+          <div className="space-y-3">
+            <div className="flex flex-col gap-3 sm:flex-row">
+              <div className="relative flex-1">
+                <Search
+                  size={17}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500"
+                />
+                <input
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder="Buscar por título ou autor..."
+                  className="w-full rounded-xl border border-white/[0.08] bg-[#151923] py-3 pl-10 pr-4 text-sm text-white outline-none transition placeholder:text-slate-500 focus:border-violet-500/50"
+                />
+              </div>
+
+              <select
+                value={statusFilter}
+                onChange={(event) => setStatusFilter(event.target.value)}
+                className="rounded-xl border border-white/[0.08] bg-[#151923] px-4 py-3 text-sm text-slate-300 outline-none focus:border-violet-500/50"
+              >
+                <option value="todos">Todos os status</option>
+                <option value="planejado">Planejados</option>
+                <option value="em_andamento">Em andamento</option>
+                <option value="concluido">Concluídos</option>
+                <option value="pausado">Pausados</option>
+                <option value="abandonado">Abandonados</option>
+              </select>
             </div>
 
-            <select
-              value={statusFilter}
-              onChange={(event) => setStatusFilter(event.target.value)}
-              className="rounded-xl border border-white/[0.08] bg-[#151923] px-4 py-3 text-sm text-slate-300 outline-none focus:border-violet-500/50"
-            >
-              <option value="todos">Todos os status</option>
-              <option value="planejado">Planejados</option>
-              <option value="em_andamento">Em andamento</option>
-              <option value="concluido">Concluídos</option>
-              <option value="pausado">Pausados</option>
-              <option value="abandonado">Abandonados</option>
-            </select>
+            {activeSection === "livro" && (
+              <div className="space-y-3 rounded-2xl border border-white/[0.07] bg-[#151923] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-semibold text-white">
+                    Filtros de livros
+                  </p>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedGenres([]);
+                      setSizeFilter("todos");
+                      setRatingFilter("todos");
+                      setSearch("");
+                      setStatusFilter("todos");
+                    }}
+                    className="text-xs text-violet-300 transition hover:text-violet-200"
+                  >
+                    Limpar filtros
+                  </button>
+                </div>
+
+                {/* GÊNEROS */}
+                <div>
+                  <p className="mb-2 text-xs font-medium text-slate-400">
+                    Gêneros
+                  </p>
+
+                  {availableGenres.length === 0 ? (
+                    <p className="text-xs text-slate-500">
+                      Os gêneros cadastrados aparecerão aqui.
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      {availableGenres.map((genre) => {
+                        const selected = selectedGenres.includes(genre);
+
+                        return (
+                          <button
+                            key={genre}
+                            type="button"
+                            onClick={() => {
+                              setSelectedGenres((current) =>
+                                selected
+                                  ? current.filter((item) => item !== genre)
+                                  : [...current, genre]
+                              );
+                            }}
+                            className={`rounded-full border px-3 py-1.5 text-xs transition ${
+                              selected
+                                ? "border-violet-500/50 bg-violet-500/20 text-violet-200"
+                                : "border-white/10 bg-white/[0.03] text-slate-400 hover:border-violet-500/30 hover:text-violet-200"
+                            }`}
+                          >
+                            {genre}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* TAMANHO E AVALIAÇÃO */}
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-2 block text-xs font-medium text-slate-400">
+                      Tamanho do livro
+                    </label>
+
+                    <select
+                      value={sizeFilter}
+                      onChange={(event) => setSizeFilter(event.target.value)}
+                      className="w-full rounded-xl border border-white/[0.08] bg-[#10141d] px-3 py-2.5 text-sm text-slate-300 outline-none focus:border-violet-500/50"
+                    >
+                      <option value="todos">Todos os tamanhos</option>
+                      <option value="pequeno">Pequeno — menos de 100 páginas</option>
+                      <option value="medio">Médio — 100 a 249 páginas</option>
+                      <option value="grande">Grande — 250 a 400 páginas</option>
+                      <option value="grandao">Grandão — mais de 400 páginas</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-2 block text-xs font-medium text-slate-400">
+                      Avaliação
+                    </label>
+
+                    <select
+                      value={ratingFilter}
+                      onChange={(event) => setRatingFilter(event.target.value)}
+                      className="w-full rounded-xl border border-white/[0.08] bg-[#10141d] px-3 py-2.5 text-sm text-slate-300 outline-none focus:border-violet-500/50"
+                    >
+                      <option value="todos">Todas as avaliações</option>
+                      <option value="4">4 estrelas ou mais</option>
+                      <option value="3">3 estrelas ou mais</option>
+                      <option value="2">2 estrelas ou mais</option>
+                      <option value="1">1 estrela ou mais</option>
+                      <option value="sem_avaliacao">Sem avaliação</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
+
 
           {/* LISTA DE TÍTULOS */}
           {filteredItems.length === 0 ? (
+            
             <EmptyState
               title={
-                search || statusFilter !== "todos"
+                search ||
+                statusFilter !== "todos" ||
+                selectedGenres.length > 0 ||
+                sizeFilter !== "todos" ||
+                ratingFilter !== "todos"
                   ? "Nenhum resultado encontrado"
                   : "Sua coleção começa aqui"
               }
               description={
-                search || statusFilter !== "todos"
-                  ? "Tente mudar a busca ou o filtro selecionado."
+                search ||
+                statusFilter !== "todos" ||
+                selectedGenres.length > 0 ||
+                sizeFilter !== "todos" ||
+                ratingFilter !== "todos"
+                  ? "Tente remover alguns filtros ou modificar sua busca."
                   : "Adicione seu primeiro título para começar a organizar sua coleção."
               }
               action={
-                search || statusFilter !== "todos"
+                search ||
+                statusFilter !== "todos" ||
+                selectedGenres.length > 0 ||
+                sizeFilter !== "todos" ||
+                ratingFilter !== "todos"
                   ? undefined
                   : "Adicionar título"
               }
               onAction={openNewItem}
             />
+
           ) : (
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
               {filteredItems.map((item) => (
@@ -750,6 +1133,22 @@ export default function Library() {
                 placeholder="Ex.: Christopher Nolan"
               />
             </FormField>
+
+              
+{itemForm.media_type === "livro" && (
+  <FormField label="Gêneros literários">
+    <GenreTagInput
+      value={itemForm.genres ?? []}
+      onChange={(genres) =>
+        setItemForm({
+          ...itemForm,
+          genres,
+        })
+      }
+    />
+  </FormField>
+)}
+
 
             <FormField label="URL da capa (opcional)">
               <input
@@ -860,11 +1259,11 @@ export default function Library() {
               </div>
             </div>
 
-            <FormField label="Avaliação (0 a 10)">
+            <FormField label="Avaliação (0 a 5 estrelas)">
               <input
                 type="number"
                 min="0"
-                max="10"
+                max="5"
                 step="0.5"
                 value={itemForm.rating ?? ""}
                 onChange={(event) =>
@@ -876,8 +1275,11 @@ export default function Library() {
                   })
                 }
                 className="form-input"
-                placeholder="Deixe em branco se ainda não avaliou"
+                placeholder="Ex.: 4.5"
               />
+              <p className="mt-1 text-xs text-slate-500">
+                Você pode usar notas intermediárias, como 3,5 ou 4,5.
+              </p>
             </FormField>
 
             <FormField label="Anotações pessoais">
@@ -1061,7 +1463,7 @@ export default function Library() {
                 {selectedItem.rating !== null && (
                   <div className="mt-3 flex items-center gap-1.5 text-sm text-amber-300">
                     <Star size={15} fill="currentColor" />
-                    {selectedItem.rating}/10
+                    {selectedItem.rating}/5
                   </div>
                 )}
               </div>
@@ -1072,6 +1474,58 @@ export default function Library() {
                 {selectedItem.description}
               </p>
             )}
+
+
+{selectedItem.media_type === "livro" && (
+  <div className="space-y-3">
+    <div>
+      <p className="mb-2 text-xs font-medium uppercase tracking-wider text-slate-500">
+        Gêneros
+      </p>
+
+      <div className="flex flex-wrap gap-2">
+        {(selectedItem.genres?.length
+          ? selectedItem.genres
+          : selectedItem.genre
+            ? [selectedItem.genre]
+            : []
+        ).map((genre) => (
+          <span
+            key={genre}
+            className="rounded-full border border-violet-500/30 bg-violet-500/10 px-3 py-1.5 text-xs text-violet-200"
+          >
+            {genre}
+          </span>
+        ))}
+
+        {!selectedItem.genres?.length && !selectedItem.genre && (
+          <span className="text-xs text-slate-500">
+            Nenhum gênero cadastrado.
+          </span>
+        )}
+      </div>
+    </div>
+
+    {getBookSize(selectedItem.progress_total) && (
+      <div>
+        <p className="mb-2 text-xs font-medium uppercase tracking-wider text-slate-500">
+          Classificação por tamanho
+        </p>
+
+        <span
+          className={`inline-flex rounded-full border px-3 py-1.5 text-xs font-medium ${
+            getBookSize(selectedItem.progress_total)!.color
+          }`}
+        >
+          {getBookSize(selectedItem.progress_total)!.label}
+          {" · "}
+          {selectedItem.progress_total} páginas
+        </span>
+      </div>
+    )}
+  </div>
+)}
+
 
             <div className="grid grid-cols-2 gap-3">
               <DetailMetric
@@ -1127,6 +1581,159 @@ export default function Library() {
                   </div>
                 </div>
               )}
+
+{selectedItem.media_type === "livro" && (
+  <div className="space-y-4 rounded-2xl border border-violet-500/20 bg-violet-500/[0.04] p-4">
+    <div>
+      <h4 className="font-semibold text-white">
+        Diário de leitura
+      </h4>
+      <p className="mt-1 text-xs text-slate-400">
+        Registre quantas páginas você leu em cada dia.
+      </p>
+    </div>
+
+    <div className="grid grid-cols-2 gap-3">
+      <DetailMetric
+        label="Total de páginas lidas"
+        value={`${getBookPagesRead(selectedItem.id)} páginas`}
+      />
+
+      <DetailMetric
+        label="Total de registros"
+        value={`${getBookReadingLogs(selectedItem.id).length}`}
+      />
+    </div>
+
+    <form onSubmit={handleSaveReading} className="space-y-3">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <FormField label="Data da leitura">
+          <input
+            type="date"
+            required
+            value={readingDate}
+            onChange={(event) => setReadingDate(event.target.value)}
+            className="form-input"
+          />
+        </FormField>
+
+        <FormField label="Páginas lidas">
+          <input
+            type="number"
+            required
+            min="1"
+            step="1"
+            value={readingPages}
+            onChange={(event) => setReadingPages(event.target.value)}
+            className="form-input"
+            placeholder="Ex.: 25"
+          />
+        </FormField>
+      </div>
+
+      <FormField label="Observações (opcional)">
+        <textarea
+          rows={2}
+          value={readingNotes}
+          onChange={(event) => setReadingNotes(event.target.value)}
+          className="form-input resize-none"
+          placeholder="O que achou da leitura de hoje?"
+        />
+      </FormField>
+
+      {readingError && (
+        <p className="rounded-lg bg-rose-500/10 p-3 text-sm text-rose-300">
+          {readingError}
+        </p>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {editingReadingLogId && (
+          <button
+            type="button"
+            onClick={() => {
+              setEditingReadingLogId(null);
+              setReadingPages("");
+              setReadingNotes("");
+              setReadingDate(new Date().toISOString().slice(0, 10));
+              setReadingError(null);
+            }}
+            className="rounded-xl px-3 py-2 text-sm text-slate-400 hover:bg-white/5"
+          >
+            Cancelar edição
+          </button>
+        )}
+
+        <button
+          type="submit"
+          disabled={readingSaving}
+          className="ml-auto rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-violet-500 disabled:opacity-50"
+        >
+          {readingSaving
+            ? "Salvando..."
+            : editingReadingLogId
+              ? "Atualizar leitura"
+              : "Registrar leitura"}
+        </button>
+      </div>
+    </form>
+
+    <div className="border-t border-white/[0.07] pt-4">
+      <h5 className="mb-3 text-sm font-semibold text-white">
+        Histórico de leitura
+      </h5>
+
+      {getBookReadingLogs(selectedItem.id).length === 0 ? (
+        <p className="rounded-xl border border-dashed border-white/10 p-4 text-center text-sm text-slate-500">
+          Nenhuma leitura registrada ainda.
+        </p>
+      ) : (
+        <div className="max-h-64 space-y-2 overflow-y-auto">
+          {getBookReadingLogs(selectedItem.id).map((log) => (
+            <div
+              key={log.id}
+              className="flex items-center gap-3 rounded-xl border border-white/[0.07] bg-white/[0.025] p-3"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-white">
+                  {log.pages_read} páginas
+                </p>
+
+                <p className="text-xs text-slate-500">
+                  {formatDate(log.reading_date)}
+                </p>
+
+                {log.notes && (
+                  <p className="mt-1 whitespace-pre-wrap text-xs text-slate-400">
+                    {log.notes}
+                  </p>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => handleEditReadingLog(log)}
+                title="Editar registro"
+                className="rounded-lg p-2 text-slate-400 hover:bg-violet-500/10 hover:text-violet-300"
+              >
+                <Pencil size={15} />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleDeleteReadingLog(log.id)}
+                title="Excluir registro"
+                className="rounded-lg p-2 text-slate-400 hover:bg-rose-500/10 hover:text-rose-300"
+              >
+                <Trash2 size={15} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  </div>
+)}
 
             {selectedItem.notes && (
               <div className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-4">
@@ -1359,11 +1966,42 @@ function LibraryItemCard({
             {item.title}
           </h3>
 
-          {item.creator && (
-            <p className="mt-1 truncate text-xs text-slate-500">
-              {item.creator}
-            </p>
-          )}
+
+{item.creator && (
+  <p className="mt-1 truncate text-xs text-slate-500">
+    {item.creator}
+  </p>
+)}
+
+{item.media_type === "livro" && (
+  <div className="mt-2 flex flex-wrap gap-1.5">
+    {item.genres?.length
+      ? item.genres.slice(0, 3).map((genre) => (
+          <span
+            key={genre}
+            className="rounded-full border border-violet-500/20 bg-violet-500/[0.07] px-2 py-0.5 text-[10px] text-violet-300"
+          >
+            {genre}
+          </span>
+        ))
+      : item.genre && (
+          <span className="rounded-full border border-violet-500/20 bg-violet-500/[0.07] px-2 py-0.5 text-[10px] text-violet-300">
+            {item.genre}
+          </span>
+        )}
+
+    {getBookSize(item.progress_total) && (
+      <span
+        className={`rounded-full border px-2 py-0.5 text-[10px] ${
+          getBookSize(item.progress_total)!.color
+        }`}
+      >
+        {getBookSize(item.progress_total)!.label}
+      </span>
+    )}
+  </div>
+)}
+
         </div>
 
         <div className="mt-auto pt-3">
@@ -1388,7 +2026,7 @@ function LibraryItemCard({
               {item.rating !== null ? (
                 <>
                   <Star size={12} className="text-amber-300" />
-                  {item.rating}/10
+                  {item.rating}/5
                 </>
               ) : elapsedDays !== null ? (
                 <>

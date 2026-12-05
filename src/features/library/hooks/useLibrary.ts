@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "../../../lib/supabase";
 
@@ -8,6 +7,10 @@ import type {
   LibraryMarathon,
   LibraryMarathonInput,
   LibraryMarathonItem,
+  LibraryReadingLog,
+  LibraryReadingLogInput,
+  LibraryMonthlyStats,
+  LibraryGenreStats,
   MarathonItemInput,
   MediaType,
 } from "../types";
@@ -18,9 +21,16 @@ export function useLibrary() {
   const [marathonItems, setMarathonItems] = useState<
     LibraryMarathonItem[]
   >([]);
+  const [readingLogs, setReadingLogs] = useState<
+    LibraryReadingLog[]
+  >([]);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // =====================================================
+  // CARREGAMENTO DA BIBLIOTECA
+  // =====================================================
 
   const loadLibrary = useCallback(async () => {
     setLoading(true);
@@ -31,6 +41,7 @@ export function useLibrary() {
         itemsResult,
         marathonsResult,
         marathonItemsResult,
+        readingLogsResult,
       ] = await Promise.all([
         supabase
           .from("library_items")
@@ -46,23 +57,40 @@ export function useLibrary() {
           .from("library_marathon_items")
           .select("*")
           .order("sort_order", { ascending: true }),
+
+        supabase
+          .from("library_reading_logs")
+          .select("*")
+          .order("reading_date", { ascending: false }),
       ]);
 
       if (itemsResult.error) throw itemsResult.error;
       if (marathonsResult.error) throw marathonsResult.error;
+
       if (marathonItemsResult.error) {
         throw marathonItemsResult.error;
       }
 
+      if (readingLogsResult.error) {
+        throw readingLogsResult.error;
+      }
+
       setItems((itemsResult.data ?? []) as LibraryItem[]);
+
       setMarathons(
         (marathonsResult.data ?? []) as LibraryMarathon[]
       );
+
       setMarathonItems(
         (marathonItemsResult.data ?? []) as LibraryMarathonItem[]
       );
+
+      setReadingLogs(
+        (readingLogsResult.data ?? []) as LibraryReadingLog[]
+      );
     } catch (err) {
       console.error("Erro ao carregar Biblioteca:", err);
+
       setError(
         err instanceof Error
           ? err.message
@@ -91,6 +119,7 @@ export function useLibrary() {
     if (error) throw error;
 
     await loadLibrary();
+
     return data as LibraryItem;
   };
 
@@ -111,6 +140,7 @@ export function useLibrary() {
     if (error) throw error;
 
     await loadLibrary();
+
     return data as LibraryItem;
   };
 
@@ -157,6 +187,232 @@ export function useLibrary() {
   };
 
   // =====================================================
+  // REGISTROS DIÁRIOS DE LEITURA
+  // =====================================================
+
+
+
+const saveReadingLog = async (
+  input: LibraryReadingLogInput,
+  logId?: string
+) => {
+  if (!Number.isInteger(input.pages_read) || input.pages_read <= 0) {
+    throw new Error(
+      "A quantidade de páginas deve ser um número inteiro maior que zero."
+    );
+  }
+
+  const book = items.find((item) => item.id === input.item_id);
+
+  if (!book || book.media_type !== "livro") {
+    throw new Error(
+      "Não foi possível encontrar esse livro na Biblioteca."
+    );
+  }
+
+  const logPayload = {
+    item_id: input.item_id,
+    reading_date: input.reading_date,
+    pages_read: input.pages_read,
+    notes: input.notes ?? null,
+    updated_at: new Date().toISOString(),
+  };
+
+  let data;
+  let error;
+
+  if (logId) {
+    const result = await supabase
+      .from("library_reading_logs")
+      .update(logPayload)
+      .eq("id", logId)
+      .select()
+      .single();
+
+    data = result.data;
+    error = result.error;
+  } else {
+    const result = await supabase
+      .from("library_reading_logs")
+      .upsert(logPayload, {
+        onConflict: "item_id,reading_date",
+      })
+      .select()
+      .single();
+
+    data = result.data;
+    error = result.error;
+  }
+
+  if (error) throw error;
+
+  const { data: logs, error: logsError } = await supabase
+    .from("library_reading_logs")
+    .select("pages_read")
+    .eq("item_id", input.item_id);
+
+  if (logsError) throw logsError;
+
+  const totalPages = (logs ?? []).reduce(
+    (total, log) => total + log.pages_read,
+    0
+  );
+
+  const { error: progressError } = await supabase
+    .from("library_items")
+    .update({
+      progress_current: totalPages,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", input.item_id);
+
+  if (progressError) throw progressError;
+
+  await loadLibrary();
+
+  return data as LibraryReadingLog;
+};
+
+
+
+const deleteReadingLog = async (id: string) => {
+  const logToDelete = readingLogs.find((log) => log.id === id);
+
+  if (!logToDelete) {
+    throw new Error("Registro de leitura não encontrado.");
+  }
+
+  const { error } = await supabase
+    .from("library_reading_logs")
+    .delete()
+    .eq("id", id);
+
+  if (error) throw error;
+
+  const { data: logs, error: logsError } = await supabase
+    .from("library_reading_logs")
+    .select("pages_read")
+    .eq("item_id", logToDelete.item_id);
+
+  if (logsError) throw logsError;
+
+  const totalPages = (logs ?? []).reduce(
+    (total, log) => total + log.pages_read,
+    0
+  );
+
+  const { error: progressError } = await supabase
+    .from("library_items")
+    .update({
+      progress_current: totalPages,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", logToDelete.item_id);
+
+  if (progressError) throw progressError;
+
+  await loadLibrary();
+};
+
+  const getBookPagesRead = (itemId: string) => {
+    return readingLogs
+      .filter((log) => log.item_id === itemId)
+      .reduce((total, log) => total + log.pages_read, 0);
+  };
+
+  const getBookReadingLogs = (itemId: string) => {
+    return readingLogs
+      .filter((log) => log.item_id === itemId)
+      .sort((a, b) =>
+        b.reading_date.localeCompare(a.reading_date)
+      );
+  };
+
+  // =====================================================
+  // ESTATÍSTICAS MENSAIS DE LEITURA
+  // =====================================================
+
+  const getMonthlyReadingStats = (
+    year: number,
+    month: number
+  ): LibraryMonthlyStats => {
+    if (!Number.isInteger(month) || month < 1 || month > 12) {
+      throw new Error("O mês precisa estar entre 1 e 12.");
+    }
+
+    const monthString = String(month).padStart(2, "0");
+    const monthPrefix = `${year}-${monthString}`;
+
+    const logsOfMonth = readingLogs.filter((log) =>
+      log.reading_date.startsWith(monthPrefix)
+    );
+
+    const totalPages = logsOfMonth.reduce(
+      (total, log) => total + log.pages_read,
+      0
+    );
+
+    const readingDays = new Set(
+      logsOfMonth.map((log) => log.reading_date)
+    ).size;
+
+    const daysInMonth = new Date(year, month, 0).getDate();
+
+    const completedBooks = items.filter(
+      (item) =>
+        item.media_type === "livro" &&
+        item.status === "concluido" &&
+        item.completed_at?.startsWith(monthPrefix)
+    ).length;
+
+
+const pagesByGenre = new Map<string, number>();
+
+logsOfMonth.forEach((log) => {
+  const book = items.find((item) => item.id === log.item_id);
+
+  const genres =
+    book?.genres?.length
+      ? book.genres
+      : book?.genre?.trim()
+        ? [book.genre.trim()]
+        : ["Sem gênero"];
+
+  // Para evitar contar as mesmas páginas várias vezes,
+  // usamos a primeira etiqueta como gênero principal nas estatísticas.
+  const primaryGenre = genres[0];
+
+  pagesByGenre.set(
+    primaryGenre,
+    (pagesByGenre.get(primaryGenre) ?? 0) + log.pages_read
+  );
+});
+
+const genreBreakdown: LibraryGenreStats[] = Array.from(
+  pagesByGenre.entries()
+)
+  .map(([genre, pages]) => ({
+    genre,
+    pages,
+  }))
+  .sort((a, b) => b.pages - a.pages);
+
+
+    return {
+      year,
+      month,
+      daysInMonth,
+      totalPages,
+      readingDays,
+      averagePagesPerDay: totalPages / daysInMonth,
+      averagePagesPerReadingDay:
+        readingDays > 0 ? totalPages / readingDays : 0,
+      completedBooks,
+      genreBreakdown,
+    };
+  };
+
+  // =====================================================
   // MARATONAS
   // =====================================================
 
@@ -172,6 +428,7 @@ export function useLibrary() {
     if (error) throw error;
 
     await loadLibrary();
+
     return data as LibraryMarathon;
   };
 
@@ -192,6 +449,7 @@ export function useLibrary() {
     if (error) throw error;
 
     await loadLibrary();
+
     return data as LibraryMarathon;
   };
 
@@ -252,6 +510,7 @@ export function useLibrary() {
     if (error) throw error;
 
     await loadLibrary();
+
     return data as LibraryMarathonItem;
   };
 
@@ -291,7 +550,7 @@ export function useLibrary() {
   };
 
   // =====================================================
-  // ESTATÍSTICAS E UTILITÁRIOS
+  // ESTATÍSTICAS GERAIS E UTILITÁRIOS
   // =====================================================
 
   const getItemsByType = (type: MediaType) =>
@@ -317,7 +576,9 @@ export function useLibrary() {
 
     const endDate = completedAt
       ? new Date(`${completedAt}T00:00:00Z`)
-      : new Date(new Date().toISOString().slice(0, 10) + "T00:00:00Z");
+      : new Date(
+          new Date().toISOString().slice(0, 10) + "T00:00:00Z"
+        );
 
     const startDate = new Date(`${startedAt}T00:00:00Z`);
 
@@ -332,24 +593,40 @@ export function useLibrary() {
 
   const statistics = {
     total: items.length,
-    planned: items.filter((item) => item.status === "planejado").length,
+
+    planned: items.filter(
+      (item) => item.status === "planejado"
+    ).length,
+
     inProgress: items.filter(
       (item) => item.status === "em_andamento"
     ).length,
+
     completed: items.filter(
       (item) => item.status === "concluido"
     ).length,
-    paused: items.filter((item) => item.status === "pausado").length,
+
+    paused: items.filter(
+      (item) => item.status === "pausado"
+    ).length,
+
     abandoned: items.filter(
       (item) => item.status === "abandonado"
     ).length,
+
     marathons: marathons.length,
   };
+
+  // =====================================================
+  // RETORNO
+  // =====================================================
 
   return {
     items,
     marathons,
     marathonItems,
+    readingLogs,
+
     loading,
     error,
     statistics,
@@ -360,6 +637,12 @@ export function useLibrary() {
     updateItem,
     deleteItem,
     changeItemStatus,
+
+    saveReadingLog,
+    deleteReadingLog,
+    getBookPagesRead,
+    getBookReadingLogs,
+    getMonthlyReadingStats,
 
     createMarathon,
     updateMarathon,
