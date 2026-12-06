@@ -1,5 +1,3 @@
-
-
 import { useMemo, useState } from "react";
 import {
   BookOpen,
@@ -25,6 +23,7 @@ import {
 import { useLibrary } from "./hooks/useLibrary";
 import LibraryInsights from "./components/LibraryInsights";
 import MediaRoulette from "./components/MediaRoulette";
+import MovieCollection from "./components/MovieCollection";
 import GenreTagInput from "./components/GenreTagInput";
 
 import type {
@@ -78,6 +77,7 @@ const marathonStatusLabels: Record<MarathonStatus, string> = {
 };
 
 
+
 const emptyItemForm: LibraryItemInput = {
   title: "",
   media_type: "livro",
@@ -95,7 +95,14 @@ const emptyItemForm: LibraryItemInput = {
   progress_label: "",
   rating: null,
   notes: "",
+
+  release_year: null,
+  duration_minutes: null,
+  franchise_name: "",
+  franchise_position: null,
+  franchise_total: null,
 };
+
 
 
 function formatDate(date: string | null) {
@@ -197,6 +204,10 @@ const [ratingFilter, setRatingFilter] = useState("todos");
 
 
   const [itemModalOpen, setItemModalOpen] = useState(false);
+
+  const [selectedMediaTypeForForm, setSelectedMediaTypeForForm] =
+  useState<MediaType | null>(null);
+
   const [editingItem, setEditingItem] = useState<LibraryItem | null>(null);
   const [selectedItem, setSelectedItem] = useState<LibraryItem | null>(null);
   const [itemForm, setItemForm] = useState<LibraryItemInput>(emptyItemForm);
@@ -305,19 +316,26 @@ const filteredItems = useMemo(() => {
 ]);
 
 
-  const openNewItem = () => {
-    setEditingItem(null);
-    setItemForm({
-      ...emptyItemForm,
-      media_type: activeSection === "maratonas" ? "filme" : activeSection,
-    });
-    setActionError(null);
-    setItemModalOpen(true);
-  };
+  
+const openNewItem = () => {
+  setEditingItem(null);
+  setSelectedMediaTypeForForm(null);
+
+  setItemForm({
+    ...emptyItemForm,
+    media_type: activeSection === "maratonas" ? "livro" : activeSection,
+  });
+
+  setActionError(null);
+  setItemModalOpen(true);
+};
 
   const openEditItem = (item: LibraryItem) => {
     setEditingItem(item);
     
+
+setSelectedMediaTypeForForm(item.media_type);
+
 setItemForm({
   title: item.title,
   media_type: item.media_type,
@@ -339,7 +357,14 @@ setItemForm({
   progress_label: item.progress_label ?? "",
   rating: item.rating,
   notes: item.notes ?? "",
+
+  release_year: item.release_year,
+  duration_minutes: item.duration_minutes,
+  franchise_name: item.franchise_name ?? "",
+  franchise_position: item.franchise_position,
+  franchise_total: item.franchise_total,
 });
+
 
     setSelectedItem(null);
     setActionError(null);
@@ -362,21 +387,24 @@ const normalizedGenres = [
   ).values(),
 ];
 
+
 const payload: LibraryItemInput = {
   ...itemForm,
+
   title: itemForm.title.trim(),
   creator: itemForm.creator?.trim() || null,
   description: itemForm.description?.trim() || null,
   cover_url: itemForm.cover_url?.trim() || null,
 
   genres:
-    itemForm.media_type === "livro"
+    itemForm.media_type === "livro" ||
+    itemForm.media_type === "filme"
       ? normalizedGenres
       : [],
 
-  // Mantém a primeira etiqueta no campo antigo para compatibilidade.
   genre:
-    itemForm.media_type === "livro"
+    itemForm.media_type === "livro" ||
+    itemForm.media_type === "filme"
       ? normalizedGenres[0] ?? null
       : null,
 
@@ -385,22 +413,56 @@ const payload: LibraryItemInput = {
       ? "páginas"
       : itemForm.progress_label?.trim() || null,
 
-  notes: itemForm.notes?.trim() || null,
-
-  progress_current: Number(itemForm.progress_current) || 0,
+  progress_current:
+    itemForm.media_type === "livro"
+      ? Number(itemForm.progress_current) || 0
+      : 0,
 
   progress_total:
-    itemForm.progress_total === null ||
-    itemForm.progress_total === undefined ||
-    Number(itemForm.progress_total) <= 0
-      ? null
-      : Number(itemForm.progress_total),
+    itemForm.media_type === "livro" &&
+    itemForm.progress_total !== null &&
+    itemForm.progress_total !== undefined &&
+    Number(itemForm.progress_total) > 0
+      ? Number(itemForm.progress_total)
+      : null,
 
   rating:
     itemForm.rating === null || itemForm.rating === undefined
       ? null
       : Number(itemForm.rating),
+
+  notes: itemForm.notes?.trim() || null,
+
+  release_year:
+    itemForm.media_type === "filme" &&
+    itemForm.release_year
+      ? Number(itemForm.release_year)
+      : null,
+
+  duration_minutes:
+    itemForm.media_type === "filme" &&
+    itemForm.duration_minutes
+      ? Number(itemForm.duration_minutes)
+      : null,
+
+  franchise_name:
+    itemForm.media_type === "filme"
+      ? itemForm.franchise_name?.trim() || null
+      : null,
+
+  franchise_position:
+    itemForm.media_type === "filme" &&
+    itemForm.franchise_position
+      ? Number(itemForm.franchise_position)
+      : null,
+
+  franchise_total:
+    itemForm.media_type === "filme" &&
+    itemForm.franchise_total
+      ? Number(itemForm.franchise_total)
+      : null,
 };
+
 
 
       if (editingItem) {
@@ -864,15 +926,25 @@ const handleDeleteReadingLog = async (id: string) => {
             />
           )}
 
-          {/* ROLETA DA BIBLIOTECA */}
-          {activeSection === "livro" && (
-            <MediaRoulette
-              items={items}
-              mediaType="livro"
-              mediaLabel="Livros"
-              onSelect={(item) => setSelectedItem(item)}
-            />
-          )}
+        {/* ROLETA DE LIVROS */}
+        {activeSection === "livro" && (
+          <MediaRoulette
+            items={items}
+            mediaType="livro"
+            mediaLabel="Livros"
+            onSelect={(item) => setSelectedItem(item)}
+          />
+        )}
+
+        {/* ROLETA DE FILMES */}
+        {activeSection === "filme" && (
+          <MediaRoulette
+            items={items}
+            mediaType="filme"
+            mediaLabel="Filmes"
+            onSelect={(item) => setSelectedItem(item)}
+          />
+        )}
 
 
           {/* BUSCA E FILTROS */}
@@ -1011,55 +1083,67 @@ const handleDeleteReadingLog = async (id: string) => {
           </div>
 
 
-          {/* LISTA DE TÍTULOS */}
-          {filteredItems.length === 0 ? (
-            
-            <EmptyState
-              title={
-                search ||
-                statusFilter !== "todos" ||
-                selectedGenres.length > 0 ||
-                sizeFilter !== "todos" ||
-                ratingFilter !== "todos"
-                  ? "Nenhum resultado encontrado"
-                  : "Sua coleção começa aqui"
-              }
-              description={
-                search ||
-                statusFilter !== "todos" ||
-                selectedGenres.length > 0 ||
-                sizeFilter !== "todos" ||
-                ratingFilter !== "todos"
-                  ? "Tente remover alguns filtros ou modificar sua busca."
-                  : "Adicione seu primeiro título para começar a organizar sua coleção."
-              }
-              action={
-                search ||
-                statusFilter !== "todos" ||
-                selectedGenres.length > 0 ||
-                sizeFilter !== "todos" ||
-                ratingFilter !== "todos"
-                  ? undefined
-                  : "Adicionar título"
-              }
-              onAction={openNewItem}
-            />
+          
+{/* COLEÇÃO DE FILMES */}
+{activeSection === "filme" ? (
+  <MovieCollection
+    items={items}
+    search={search}
+    statusFilter={statusFilter}
+    onSelect={(item) => setSelectedItem(item)}
+  />
+) : (
+  <>
+    {/* LISTA DOS DEMAIS TÍTULOS */}
+    {filteredItems.length === 0 ? (
+      <EmptyState
+        title={
+          search ||
+          statusFilter !== "todos" ||
+          selectedGenres.length > 0 ||
+          sizeFilter !== "todos" ||
+          ratingFilter !== "todos"
+            ? "Nenhum resultado encontrado"
+            : "Sua coleção começa aqui"
+        }
+        description={
+          search ||
+          statusFilter !== "todos" ||
+          selectedGenres.length > 0 ||
+          sizeFilter !== "todos" ||
+          ratingFilter !== "todos"
+            ? "Tente remover alguns filtros ou modificar sua busca."
+            : "Adicione seu primeiro título para começar a organizar sua coleção."
+        }
+        action={
+          search ||
+          statusFilter !== "todos" ||
+          selectedGenres.length > 0 ||
+          sizeFilter !== "todos" ||
+          ratingFilter !== "todos"
+            ? undefined
+            : "Adicionar título"
+        }
+        onAction={openNewItem}
+      />
+    ) : (
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        {filteredItems.map((item) => (
+          <LibraryItemCard
+            key={item.id}
+            item={item}
+            elapsedDays={getElapsedDays(
+              item.started_at,
+              item.completed_at
+            )}
+            onOpen={() => setSelectedItem(item)}
+          />
+        ))}
+      </div>
+    )}
+  </>
+)}
 
-          ) : (
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-              {filteredItems.map((item) => (
-                <LibraryItemCard
-                  key={item.id}
-                  item={item}
-                  elapsedDays={getElapsedDays(
-                    item.started_at,
-                    item.completed_at
-                  )}
-                  onOpen={() => setSelectedItem(item)}
-                />
-              ))}
-            </div>
-          )}
         </div>
       )}
 
@@ -1069,255 +1153,422 @@ const handleDeleteReadingLog = async (id: string) => {
           title={editingItem ? "Editar título" : "Adicionar à Biblioteca"}
           onClose={() => setItemModalOpen(false)}
         >
-          <form onSubmit={handleSaveItem} className="space-y-4">
-            <FormField label="Título *">
-              <input
-                required
-                autoFocus
-                value={itemForm.title}
-                onChange={(event) =>
-                  setItemForm({ ...itemForm, title: event.target.value })
-                }
-                className="form-input"
-                placeholder="Nome do conteúdo"
-              />
-            </FormField>
+          
+<form onSubmit={handleSaveItem} className="space-y-4">
+  {/* PRIMEIRA ETAPA: ESCOLHA DA MÍDIA */}
+  <div className="rounded-xl border border-violet-500/20 bg-violet-500/[0.04] p-4">
+    <FormField label="O que você deseja adicionar?">
+      <select
+        required
+        value={selectedMediaTypeForForm ?? ""}
+        onChange={(event) => {
+          const mediaType = event.target.value as MediaType;
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <FormField label="Categoria">
-                <select
-                  value={itemForm.media_type}
-                  onChange={(event) =>
-                    setItemForm({
-                      ...itemForm,
-                      media_type: event.target.value as MediaType,
-                    })
-                  }
-                  className="form-input"
-                >
-                  <option value="livro">Livro</option>
-                  <option value="filme">Filme</option>
-                  <option value="serie">Série</option>
-                  <option value="anime">Anime</option>
-                  <option value="manga_hq">Mangá / HQ</option>
-                </select>
-              </FormField>
+          setSelectedMediaTypeForForm(mediaType);
 
-              <FormField label="Status">
-                <select
-                  value={itemForm.status}
-                  onChange={(event) =>
-                    setItemForm({
-                      ...itemForm,
-                      status: event.target.value as LibraryStatus,
-                    })
-                  }
-                  className="form-input"
-                >
-                  <option value="planejado">Planejado</option>
-                  <option value="em_andamento">Em andamento</option>
-                  <option value="concluido">Concluído</option>
-                  <option value="pausado">Pausado</option>
-                  <option value="abandonado">Abandonado</option>
-                </select>
-              </FormField>
-            </div>
+          setItemForm({
+            ...emptyItemForm,
+            media_type: mediaType,
+            added_at: new Date().toISOString().slice(0, 10),
+          });
+        }}
+        className="form-input"
+      >
+        <option value="" disabled>
+          Selecione o tipo de mídia
+        </option>
+        <option value="livro">Livro</option>
+        <option value="filme">Filme</option>
+        <option value="serie">Série</option>
+        <option value="anime">Anime</option>
+        <option value="manga_hq">Mangá / HQ</option>
+      </select>
+    </FormField>
 
-            <FormField label="Autor, diretor ou criador">
-              <input
-                value={itemForm.creator ?? ""}
-                onChange={(event) =>
-                  setItemForm({ ...itemForm, creator: event.target.value })
-                }
-                className="form-input"
-                placeholder="Ex.: Christopher Nolan"
-              />
-            </FormField>
+    <p className="mt-2 text-xs text-slate-500">
+      Primeiro escolha o tipo de conteúdo. Os campos específicos aparecerão
+      em seguida.
+    </p>
+  </div>
 
-              
-{itemForm.media_type === "livro" && (
-  <FormField label="Gêneros literários">
-    <GenreTagInput
-      value={itemForm.genres ?? []}
-      onChange={(genres) =>
-        setItemForm({
-          ...itemForm,
-          genres,
-        })
-      }
-    />
-  </FormField>
-)}
+  {/* SEGUNDA ETAPA: CAMPOS DO CONTEÚDO */}
+  {selectedMediaTypeForForm && (
+    <>
+      <FormField label="Título *">
+        <input
+          required
+          autoFocus
+          value={itemForm.title}
+          onChange={(event) =>
+            setItemForm({ ...itemForm, title: event.target.value })
+          }
+          className="form-input"
+          placeholder="Nome do conteúdo"
+        />
+      </FormField>
 
+      <FormField label="Status">
+        <select
+          value={itemForm.status}
+          onChange={(event) =>
+            setItemForm({
+              ...itemForm,
+              status: event.target.value as LibraryStatus,
+            })
+          }
+          className="form-input"
+        >
+          <option value="planejado">Planejado</option>
+          <option value="em_andamento">Em andamento</option>
+          <option value="concluido">Concluído</option>
+          <option value="pausado">Pausado</option>
+          <option value="abandonado">Abandonado</option>
+        </select>
+      </FormField>
 
-            <FormField label="URL da capa (opcional)">
-              <input
-                type="url"
-                value={itemForm.cover_url ?? ""}
-                onChange={(event) =>
-                  setItemForm({ ...itemForm, cover_url: event.target.value })
-                }
-                className="form-input"
-                placeholder="https://..."
-              />
-            </FormField>
+      {/* LIVROS */}
+      {itemForm.media_type === "livro" && (
+        <>
+          <FormField label="Autor">
+            <input
+              value={itemForm.creator ?? ""}
+              onChange={(event) =>
+                setItemForm({ ...itemForm, creator: event.target.value })
+              }
+              className="form-input"
+              placeholder="Nome do autor"
+            />
+          </FormField>
 
-            <FormField label="Descrição">
-              <textarea
-                rows={2}
-                value={itemForm.description ?? ""}
-                onChange={(event) =>
-                  setItemForm({ ...itemForm, description: event.target.value })
-                }
-                className="form-input resize-none"
-                placeholder="Uma breve descrição..."
-              />
-            </FormField>
+          <FormField label="Gêneros literários">
+            <GenreTagInput
+              value={itemForm.genres ?? []}
+              onChange={(genres) =>
+                setItemForm({ ...itemForm, genres })
+              }
+            />
+          </FormField>
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <FormField label="Data de início">
+          <div className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-4">
+            <p className="mb-3 text-sm font-medium text-white">
+              Acompanhamento da leitura
+            </p>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <FormField label="Total de páginas">
                 <input
-                  type="date"
-                  value={itemForm.started_at ?? ""}
+                  type="number"
+                  min="1"
+                  value={itemForm.progress_total ?? ""}
                   onChange={(event) =>
                     setItemForm({
                       ...itemForm,
-                      started_at: event.target.value || null,
+                      progress_total: event.target.value
+                        ? Number(event.target.value)
+                        : null,
                     })
                   }
                   className="form-input"
+                  placeholder="Ex.: 350"
                 />
               </FormField>
 
-              <FormField label="Data de conclusão">
+              <FormField label="Página atual">
                 <input
-                  type="date"
-                  value={itemForm.completed_at ?? ""}
+                  type="number"
+                  min="0"
+                  value={itemForm.progress_current ?? 0}
                   onChange={(event) =>
                     setItemForm({
                       ...itemForm,
-                      completed_at: event.target.value || null,
+                      progress_current: Number(event.target.value),
                     })
                   }
                   className="form-input"
+                  placeholder="Ex.: 45"
                 />
               </FormField>
             </div>
 
-            <div className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-4">
-              <p className="mb-3 text-sm font-medium text-white">
-                Acompanhamento de progresso
-              </p>
+            <p className="mt-2 text-xs text-slate-500">
+              Depois você poderá registrar cada sessão de leitura no diário
+              do livro.
+            </p>
+          </div>
+        </>
+      )}
 
-              <div className="grid gap-3 sm:grid-cols-3">
-                <FormField label="Progresso atual">
-                  <input
-                    type="number"
-                    min="0"
-                    value={itemForm.progress_current ?? 0}
-                    onChange={(event) =>
-                      setItemForm({
-                        ...itemForm,
-                        progress_current: Number(event.target.value),
-                      })
-                    }
-                    className="form-input"
-                  />
-                </FormField>
+      {/* FILMES */}
+      {itemForm.media_type === "filme" && (
+        <>
+          <FormField label="Diretor">
+            <input
+              value={itemForm.creator ?? ""}
+              onChange={(event) =>
+                setItemForm({ ...itemForm, creator: event.target.value })
+              }
+              className="form-input"
+              placeholder="Ex.: Christopher Nolan"
+            />
+          </FormField>
 
-                <FormField label="Total">
-                  <input
-                    type="number"
-                    min="1"
-                    value={itemForm.progress_total ?? ""}
-                    onChange={(event) =>
-                      setItemForm({
-                        ...itemForm,
-                        progress_total: event.target.value
-                          ? Number(event.target.value)
-                          : null,
-                      })
-                    }
-                    className="form-input"
-                    placeholder="Opcional"
-                  />
-                </FormField>
-
-                <FormField label="Unidade">
-                  <input
-                    value={itemForm.progress_label ?? ""}
-                    onChange={(event) =>
-                      setItemForm({
-                        ...itemForm,
-                        progress_label: event.target.value,
-                      })
-                    }
-                    className="form-input"
-                    placeholder="Páginas, episódios..."
-                  />
-                </FormField>
-              </div>
-            </div>
-
-            <FormField label="Avaliação (0 a 5 estrelas)">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <FormField label="Ano de lançamento">
               <input
                 type="number"
-                min="0"
-                max="5"
-                step="0.5"
-                value={itemForm.rating ?? ""}
+                min="1888"
+                max="2200"
+                value={itemForm.release_year ?? ""}
                 onChange={(event) =>
                   setItemForm({
                     ...itemForm,
-                    rating: event.target.value
+                    release_year: event.target.value
                       ? Number(event.target.value)
                       : null,
                   })
                 }
                 className="form-input"
-                placeholder="Ex.: 4.5"
+                placeholder="Ex.: 2024"
               />
-              <p className="mt-1 text-xs text-slate-500">
-                Você pode usar notas intermediárias, como 3,5 ou 4,5.
-              </p>
             </FormField>
 
-            <FormField label="Anotações pessoais">
-              <textarea
-                rows={3}
-                value={itemForm.notes ?? ""}
+            <FormField label="Duração (minutos)">
+              <input
+                type="number"
+                min="1"
+                value={itemForm.duration_minutes ?? ""}
                 onChange={(event) =>
-                  setItemForm({ ...itemForm, notes: event.target.value })
+                  setItemForm({
+                    ...itemForm,
+                    duration_minutes: event.target.value
+                      ? Number(event.target.value)
+                      : null,
+                  })
                 }
-                className="form-input resize-none"
-                placeholder="Suas impressões, observações ou comentários..."
+                className="form-input"
+                placeholder="Ex.: 148"
+              />
+            </FormField>
+          </div>
+
+          <FormField label="Gêneros">
+            <GenreTagInput
+              value={itemForm.genres ?? []}
+              onChange={(genres) =>
+                setItemForm({ ...itemForm, genres })
+              }
+            />
+          </FormField>
+
+          {/* INFORMAÇÕES DA SAGA */}
+          <div className="space-y-3 rounded-xl border border-violet-500/20 bg-violet-500/[0.04] p-4">
+            <div>
+              <h4 className="text-sm font-semibold text-white">
+                Saga ou franquia
+              </h4>
+              <p className="mt-1 text-xs text-slate-400">
+                Preencha somente se o filme fizer parte de uma sequência.
+              </p>
+            </div>
+
+            <FormField label="Nome da saga / franquia">
+              <input
+                value={itemForm.franchise_name ?? ""}
+                onChange={(event) =>
+                  setItemForm({
+                    ...itemForm,
+                    franchise_name: event.target.value,
+                  })
+                }
+                className="form-input"
+                placeholder="Ex.: Harry Potter"
               />
             </FormField>
 
-            {actionError && (
-              <p className="rounded-lg bg-rose-500/10 p-3 text-sm text-rose-300">
-                {actionError}
-              </p>
-            )}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <FormField label="Posição na saga">
+                <input
+                  type="number"
+                  min="1"
+                  value={itemForm.franchise_position ?? ""}
+                  onChange={(event) =>
+                    setItemForm({
+                      ...itemForm,
+                      franchise_position: event.target.value
+                        ? Number(event.target.value)
+                        : null,
+                    })
+                  }
+                  className="form-input"
+                  placeholder="Ex.: 1"
+                />
+              </FormField>
 
-            <div className="flex justify-end gap-2 border-t border-white/[0.07] pt-4">
-              <button
-                type="button"
-                onClick={() => setItemModalOpen(false)}
-                className="rounded-xl px-4 py-2.5 text-sm text-slate-300 hover:bg-white/5"
-              >
-                Cancelar
-              </button>
-
-              <button
-                type="submit"
-                disabled={saving}
-                className="rounded-xl bg-violet-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-violet-500 disabled:opacity-50"
-              >
-                {saving ? "Salvando..." : "Salvar título"}
-              </button>
+              <FormField label="Total de filmes">
+                <input
+                  type="number"
+                  min="1"
+                  value={itemForm.franchise_total ?? ""}
+                  onChange={(event) =>
+                    setItemForm({
+                      ...itemForm,
+                      franchise_total: event.target.value
+                        ? Number(event.target.value)
+                        : null,
+                    })
+                  }
+                  className="form-input"
+                  placeholder="Ex.: 8"
+                />
+              </FormField>
             </div>
-          </form>
+
+            <p className="text-xs text-slate-500">
+              Exemplo: Harry Potter — filme 1 de 8. Você poderá cadastrar
+              os outros filmes com o mesmo nome de franquia.
+            </p>
+          </div>
+        </>
+      )}
+
+      {/* OUTRAS MÍDIAS: CAMPOS GENÉRICOS INICIAIS */}
+      {(itemForm.media_type === "serie" ||
+        itemForm.media_type === "anime" ||
+        itemForm.media_type === "manga_hq") && (
+        <FormField label="Criador, autor ou estúdio">
+          <input
+            value={itemForm.creator ?? ""}
+            onChange={(event) =>
+              setItemForm({ ...itemForm, creator: event.target.value })
+            }
+            className="form-input"
+            placeholder="Nome do responsável"
+          />
+        </FormField>
+      )}
+
+      {/* CAPA */}
+      <FormField label="URL da capa ou pôster (opcional)">
+        <input
+          type="url"
+          value={itemForm.cover_url ?? ""}
+          onChange={(event) =>
+            setItemForm({ ...itemForm, cover_url: event.target.value })
+          }
+          className="form-input"
+          placeholder="https://..."
+        />
+      </FormField>
+
+      {/* DESCRIÇÃO */}
+      <FormField label="Descrição">
+        <textarea
+          rows={2}
+          value={itemForm.description ?? ""}
+          onChange={(event) =>
+            setItemForm({ ...itemForm, description: event.target.value })
+          }
+          className="form-input resize-none"
+          placeholder="Uma breve descrição..."
+        />
+      </FormField>
+
+      {/* DATAS */}
+      <div className="grid gap-4 sm:grid-cols-2">
+        <FormField label="Data de início">
+          <input
+            type="date"
+            value={itemForm.started_at ?? ""}
+            onChange={(event) =>
+              setItemForm({
+                ...itemForm,
+                started_at: event.target.value || null,
+              })
+            }
+            className="form-input"
+          />
+        </FormField>
+
+        <FormField label="Data de conclusão">
+          <input
+            type="date"
+            value={itemForm.completed_at ?? ""}
+            onChange={(event) =>
+              setItemForm({
+                ...itemForm,
+                completed_at: event.target.value || null,
+              })
+            }
+            className="form-input"
+          />
+        </FormField>
+      </div>
+
+      {/* AVALIAÇÃO */}
+      <FormField label="Avaliação (0 a 5 estrelas)">
+        <input
+          type="number"
+          min="0"
+          max="5"
+          step="0.5"
+          value={itemForm.rating ?? ""}
+          onChange={(event) =>
+            setItemForm({
+              ...itemForm,
+              rating: event.target.value
+                ? Number(event.target.value)
+                : null,
+            })
+          }
+          className="form-input"
+          placeholder="Ex.: 4.5"
+        />
+        <p className="mt-1 text-xs text-slate-500">
+          Você pode usar notas intermediárias, como 3,5 ou 4,5.
+        </p>
+      </FormField>
+
+      {/* ANOTAÇÕES */}
+      <FormField label="Anotações pessoais">
+        <textarea
+          rows={3}
+          value={itemForm.notes ?? ""}
+          onChange={(event) =>
+            setItemForm({ ...itemForm, notes: event.target.value })
+          }
+          className="form-input resize-none"
+          placeholder="Suas impressões, observações ou comentários..."
+        />
+      </FormField>
+
+      {actionError && (
+        <p className="rounded-lg bg-rose-500/10 p-3 text-sm text-rose-300">
+          {actionError}
+        </p>
+      )}
+
+      {/* BOTÕES */}
+      <div className="flex justify-end gap-2 border-t border-white/[0.07] pt-4">
+        <button
+          type="button"
+          onClick={() => setItemModalOpen(false)}
+          className="rounded-xl px-4 py-2.5 text-sm text-slate-300 hover:bg-white/5"
+        >
+          Cancelar
+        </button>
+
+        <button
+          type="submit"
+          disabled={saving}
+          className="rounded-xl bg-violet-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-violet-500 disabled:opacity-50"
+        >
+          {saving ? "Salvando..." : "Salvar título"}
+        </button>
+      </div>
+    </>
+  )}
+</form>
+
         </Modal>
       )}
 
@@ -1475,6 +1726,77 @@ const handleDeleteReadingLog = async (id: string) => {
               </p>
             )}
 
+{/* INFORMAÇÕES ESPECÍFICAS DO FILME */}
+{selectedItem.media_type === "filme" && (
+  <div className="space-y-4">
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+      <DetailMetric
+        label="Ano de lançamento"
+        value={selectedItem.release_year?.toString() ?? "—"}
+      />
+
+      <DetailMetric
+        label="Duração"
+        value={
+          selectedItem.duration_minutes
+            ? `${Math.floor(selectedItem.duration_minutes / 60)}h ${
+                selectedItem.duration_minutes % 60
+              }min`
+            : "—"
+        }
+      />
+
+      <DetailMetric
+        label="Conclusão"
+        value={formatDate(selectedItem.completed_at)}
+      />
+    </div>
+
+    {selectedItem.franchise_name && (
+      <div className="rounded-xl border border-violet-500/20 bg-violet-500/[0.05] p-4">
+        <p className="text-xs font-medium uppercase tracking-wider text-violet-300">
+          Franquia / saga
+        </p>
+
+        <h4 className="mt-1 font-semibold text-white">
+          {selectedItem.franchise_name}
+        </h4>
+
+        {selectedItem.franchise_position && (
+          <p className="mt-1 text-sm text-slate-400">
+            Filme {selectedItem.franchise_position}
+            {selectedItem.franchise_total
+              ? ` de ${selectedItem.franchise_total}`
+              : ""}
+          </p>
+        )}
+      </div>
+    )}
+
+    {(selectedItem.genres?.length || selectedItem.genre) && (
+      <div>
+        <p className="mb-2 text-xs font-medium uppercase tracking-wider text-slate-500">
+          Gêneros
+        </p>
+
+        <div className="flex flex-wrap gap-2">
+          {(
+            selectedItem.genres?.length
+              ? selectedItem.genres
+              : [selectedItem.genre!]
+          ).map((genre) => (
+            <span
+              key={genre}
+              className="rounded-full border border-violet-500/30 bg-violet-500/10 px-3 py-1.5 text-xs text-violet-200"
+            >
+              {genre}
+            </span>
+          ))}
+        </div>
+      </div>
+    )}
+  </div>
+)}
 
 {selectedItem.media_type === "livro" && (
   <div className="space-y-3">

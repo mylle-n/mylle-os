@@ -44,6 +44,14 @@ export interface LibraryItem {
   progress_label: string | null;
   rating: number | null;
   notes: string | null;
+
+  // Informações específicas de filmes e franquias
+  release_year: number | null;
+  duration_minutes: number | null;
+  franchise_name: string | null;
+  franchise_position: number | null;
+  franchise_total: number | null;
+
   created_at: string;
   updated_at: string;
 }
@@ -97,6 +105,13 @@ export interface LibraryItemInput {
   progress_label?: string | null;
   rating?: number | null;
   notes?: string | null;
+
+  // Informações específicas de filmes e franquias
+  release_year?: number | null;
+  duration_minutes?: number | null;
+  franchise_name?: string | null;
+  franchise_position?: number | null;
+  franchise_total?: number | null;
 }
 
 export interface LibraryMarathonInput {
