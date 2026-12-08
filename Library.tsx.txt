@@ -25,6 +25,8 @@ import LibraryInsights from "./components/LibraryInsights";
 import MediaRoulette from "./components/MediaRoulette";
 import MovieCollection from "./components/MovieCollection";
 import GenreTagInput from "./components/GenreTagInput";
+import SeriesTracker from "./components/SeriesTracker";
+import SeriesDashboard from "./components/SeriesDashboard";
 
 import type {
   LibraryItem,
@@ -165,30 +167,55 @@ function getBookSize(pages: number | null): {
 // =====================================================
 
 export default function Library() {
-  const {
-  items,
-  marathons,
-  readingLogs,
-  loading,
-  error,
-  statistics,
-  createItem,
-  updateItem,
-  deleteItem,
-  changeItemStatus,
-  saveReadingLog,
-  deleteReadingLog,
-  getBookPagesRead,
-  getBookReadingLogs,
-  createMarathon,
-  updateMarathon,
-  deleteMarathon,
-  changeMarathonStatus,
-  addItemToMarathon,
-  removeItemFromMarathon,
-  getMarathonItems,
-  getElapsedDays,
-} = useLibrary();
+    const {
+    items,
+    marathons,
+    readingLogs,
+
+    // Dados das séries
+    seriesSeasons,
+    seriesEpisodes,
+    seriesWatchLogs,
+
+    loading,
+    error,
+    statistics,
+
+    createItem,
+    updateItem,
+    deleteItem,
+    changeItemStatus,
+
+    saveReadingLog,
+    deleteReadingLog,
+    getBookPagesRead,
+    getBookReadingLogs,
+
+    // Funções das séries
+    createSeriesSeason,
+    updateSeriesSeason,
+    deleteSeriesSeason,
+
+    createSeriesEpisode,
+    updateSeriesEpisode,
+    deleteSeriesEpisode,
+
+    saveSeriesWatchLog,
+    deleteSeriesWatchLog,
+
+    getSeriesProgress,
+    getSeriesWatchLogs,
+    getMonthlySeriesStats,
+
+    createMarathon,
+    updateMarathon,
+    deleteMarathon,
+    changeMarathonStatus,
+    addItemToMarathon,
+    removeItemFromMarathon,
+    getMarathonItems,
+    getElapsedDays,
+  } = useLibrary();
 
   const [activeSection, setActiveSection] = useState<
     MediaType | "maratonas"
@@ -946,8 +973,18 @@ const handleDeleteReadingLog = async (id: string) => {
           />
         )}
 
+        {/* DASHBOARD DE SÉRIES E ANIMES */}
+        {(activeSection === "serie" || activeSection === "anime") && (
+          <SeriesDashboard
+            items={items}
+            seasons={seriesSeasons}
+            episodes={seriesEpisodes}
+            watchLogs={seriesWatchLogs}
+            getMonthlyStats={getMonthlySeriesStats}
+          />
+        )}
 
-          {/* BUSCA E FILTROS */}
+        {/* BUSCA E FILTROS */}
           <div className="space-y-3">
             <div className="flex flex-col gap-3 sm:flex-row">
               <div className="relative flex-1">
@@ -1724,6 +1761,28 @@ const handleDeleteReadingLog = async (id: string) => {
               <p className="text-sm leading-relaxed text-slate-300">
                 {selectedItem.description}
               </p>
+            )}
+
+            {(selectedItem.media_type === "serie" ||
+              selectedItem.media_type === "anime") && (
+              <SeriesTracker
+                itemId={selectedItem.id}
+                seasons={seriesSeasons.filter(
+                  (season) => season.item_id === selectedItem.id
+                )}
+                episodes={seriesEpisodes}
+                watchLogs={seriesWatchLogs}
+                progress={getSeriesProgress(selectedItem.id)}
+                onCreateSeason={createSeriesSeason}
+                onUpdateSeason={updateSeriesSeason}
+                onDeleteSeason={deleteSeriesSeason}
+                onCreateEpisode={createSeriesEpisode}
+                onUpdateEpisode={updateSeriesEpisode}
+                onDeleteEpisode={deleteSeriesEpisode}
+                onSaveWatchLog={saveSeriesWatchLog}
+                onDeleteWatchLog={deleteSeriesWatchLog}
+                getWatchLogs={getSeriesWatchLogs}
+              />
             )}
 
 {/* INFORMAÇÕES ESPECÍFICAS DO FILME */}

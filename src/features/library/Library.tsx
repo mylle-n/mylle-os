@@ -268,7 +268,7 @@ const [editingReadingLogId, setEditingReadingLogId] = useState<
 
 const availableGenres = useMemo(() => {
   const genres = items
-    .filter((item) => item.media_type === "livro")
+    .filter((item) => item.media_type === activeSection)
     .flatMap((item) =>
       item.genres?.length
         ? item.genres
@@ -280,7 +280,7 @@ const availableGenres = useMemo(() => {
   return [...new Set(genres)].sort((a, b) =>
     a.localeCompare(b, "pt-BR")
   );
-}, [items]);
+}, [items, activeSection]);
 
 const filteredItems = useMemo(() => {
   return items.filter((item) => {
@@ -296,10 +296,6 @@ const filteredItems = useMemo(() => {
     const matchesStatus =
       statusFilter === "todos" || item.status === statusFilter;
 
-    if (activeSection !== "livro") {
-      return matchesSection && matchesSearch && matchesStatus;
-    }
-
     const itemGenres = item.genres?.length
       ? item.genres
       : item.genre
@@ -313,9 +309,12 @@ const filteredItems = useMemo(() => {
     const bookSize = getBookSize(item.progress_total);
 
     const matchesSize =
-      sizeFilter === "todos" || bookSize?.value === sizeFilter;
+      activeSection !== "livro" ||
+      sizeFilter === "todos" ||
+      bookSize?.value === sizeFilter;
 
     const matchesRating =
+      activeSection !== "livro" ||
       ratingFilter === "todos"
         ? true
         : ratingFilter === "sem_avaliacao"
@@ -424,16 +423,20 @@ const payload: LibraryItemInput = {
   cover_url: itemForm.cover_url?.trim() || null,
 
   genres:
-    itemForm.media_type === "livro" ||
-    itemForm.media_type === "filme"
-      ? normalizedGenres
-      : [],
+  itemForm.media_type === "livro" ||
+  itemForm.media_type === "filme" ||
+  itemForm.media_type === "serie" ||
+  itemForm.media_type === "anime"
+    ? normalizedGenres
+    : [],
 
-  genre:
-    itemForm.media_type === "livro" ||
-    itemForm.media_type === "filme"
-      ? normalizedGenres[0] ?? null
-      : null,
+genre:
+  itemForm.media_type === "livro" ||
+  itemForm.media_type === "filme" ||
+  itemForm.media_type === "serie" ||
+  itemForm.media_type === "anime"
+    ? normalizedGenres[0] ?? null
+    : null,
 
   progress_label:
     itemForm.media_type === "livro"
@@ -1014,109 +1017,126 @@ const handleDeleteReadingLog = async (id: string) => {
               </select>
             </div>
 
-            {activeSection === "livro" && (
-              <div className="space-y-3 rounded-2xl border border-white/[0.07] bg-[#151923] p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-sm font-semibold text-white">
-                    Filtros de livros
-                  </p>
+            {(activeSection === "livro" ||
+  activeSection === "serie" ||
+  activeSection === "anime") && (
+  <div className="space-y-3 rounded-2xl border border-white/[0.07] bg-[#151923] p-4">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <p className="text-sm font-semibold text-white">
+        Filtros de{" "}
+        {activeSection === "livro"
+          ? "livros"
+          : activeSection === "serie"
+            ? "séries"
+            : "animes"}
+      </p>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedGenres([]);
-                      setSizeFilter("todos");
-                      setRatingFilter("todos");
-                      setSearch("");
-                      setStatusFilter("todos");
-                    }}
-                    className="text-xs text-violet-300 transition hover:text-violet-200"
-                  >
-                    Limpar filtros
-                  </button>
-                </div>
+      <button
+        type="button"
+        onClick={() => {
+          setSelectedGenres([]);
+          setSizeFilter("todos");
+          setRatingFilter("todos");
+          setSearch("");
+          setStatusFilter("todos");
+        }}
+        className="text-xs text-violet-300 transition hover:text-violet-200"
+      >
+        Limpar filtros
+      </button>
+    </div>
 
-                {/* GÊNEROS */}
-                <div>
-                  <p className="mb-2 text-xs font-medium text-slate-400">
-                    Gêneros
-                  </p>
+    {/* FILTRO DE GÊNEROS */}
+    <div>
+      <p className="mb-2 text-xs font-medium text-slate-400">
+        Gêneros
+      </p>
 
-                  {availableGenres.length === 0 ? (
-                    <p className="text-xs text-slate-500">
-                      Os gêneros cadastrados aparecerão aqui.
-                    </p>
-                  ) : (
-                    <div className="flex flex-wrap gap-2">
-                      {availableGenres.map((genre) => {
-                        const selected = selectedGenres.includes(genre);
+      {availableGenres.length === 0 ? (
+        <p className="text-xs text-slate-500">
+          Os gêneros cadastrados aparecerão aqui.
+        </p>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          {availableGenres.map((genre) => {
+            const selected = selectedGenres.includes(genre);
 
-                        return (
-                          <button
-                            key={genre}
-                            type="button"
-                            onClick={() => {
-                              setSelectedGenres((current) =>
-                                selected
-                                  ? current.filter((item) => item !== genre)
-                                  : [...current, genre]
-                              );
-                            }}
-                            className={`rounded-full border px-3 py-1.5 text-xs transition ${
-                              selected
-                                ? "border-violet-500/50 bg-violet-500/20 text-violet-200"
-                                : "border-white/10 bg-white/[0.03] text-slate-400 hover:border-violet-500/30 hover:text-violet-200"
-                            }`}
-                          >
-                            {genre}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
+            return (
+              <button
+                key={genre}
+                type="button"
+                onClick={() => {
+                  setSelectedGenres((current) =>
+                    selected
+                      ? current.filter((item) => item !== genre)
+                      : [...current, genre]
+                  );
+                }}
+                className={`rounded-full border px-3 py-1.5 text-xs transition ${
+                  selected
+                    ? "border-violet-500/50 bg-violet-500/20 text-violet-200"
+                    : "border-white/10 bg-white/[0.03] text-slate-400 hover:border-violet-500/30 hover:text-violet-200"
+                }`}
+              >
+                {genre}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
 
-                {/* TAMANHO E AVALIAÇÃO */}
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-2 block text-xs font-medium text-slate-400">
-                      Tamanho do livro
-                    </label>
+    {/* FILTROS EXCLUSIVOS DOS LIVROS */}
+    {activeSection === "livro" && (
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div>
+          <label className="mb-2 block text-xs font-medium text-slate-400">
+            Tamanho do livro
+          </label>
 
-                    <select
-                      value={sizeFilter}
-                      onChange={(event) => setSizeFilter(event.target.value)}
-                      className="w-full rounded-xl border border-white/[0.08] bg-[#10141d] px-3 py-2.5 text-sm text-slate-300 outline-none focus:border-violet-500/50"
-                    >
-                      <option value="todos">Todos os tamanhos</option>
-                      <option value="pequeno">Pequeno — menos de 100 páginas</option>
-                      <option value="medio">Médio — 100 a 249 páginas</option>
-                      <option value="grande">Grande — 250 a 400 páginas</option>
-                      <option value="grandao">Grandão — mais de 400 páginas</option>
-                    </select>
-                  </div>
+          <select
+            value={sizeFilter}
+            onChange={(event) => setSizeFilter(event.target.value)}
+            className="w-full rounded-xl border border-white/[0.08] bg-[#10141d] px-3 py-2.5 text-sm text-slate-300 outline-none focus:border-violet-500/50"
+          >
+            <option value="todos">Todos os tamanhos</option>
+            <option value="pequeno">
+              Pequeno — menos de 100 páginas
+            </option>
+            <option value="medio">
+              Médio — 100 a 249 páginas
+            </option>
+            <option value="grande">
+              Grande — 250 a 400 páginas
+            </option>
+            <option value="grandao">
+              Grandão — mais de 400 páginas
+            </option>
+          </select>
+        </div>
 
-                  <div>
-                    <label className="mb-2 block text-xs font-medium text-slate-400">
-                      Avaliação
-                    </label>
+        <div>
+          <label className="mb-2 block text-xs font-medium text-slate-400">
+            Avaliação
+          </label>
 
-                    <select
-                      value={ratingFilter}
-                      onChange={(event) => setRatingFilter(event.target.value)}
-                      className="w-full rounded-xl border border-white/[0.08] bg-[#10141d] px-3 py-2.5 text-sm text-slate-300 outline-none focus:border-violet-500/50"
-                    >
-                      <option value="todos">Todas as avaliações</option>
-                      <option value="4">4 estrelas ou mais</option>
-                      <option value="3">3 estrelas ou mais</option>
-                      <option value="2">2 estrelas ou mais</option>
-                      <option value="1">1 estrela ou mais</option>
-                      <option value="sem_avaliacao">Sem avaliação</option>
-                    </select>
-                  </div>
-                </div>
-              </div>
-            )}
+          <select
+            value={ratingFilter}
+            onChange={(event) => setRatingFilter(event.target.value)}
+            className="w-full rounded-xl border border-white/[0.08] bg-[#10141d] px-3 py-2.5 text-sm text-slate-300 outline-none focus:border-violet-500/50"
+          >
+            <option value="todos">Todas as avaliações</option>
+            <option value="4">4 estrelas ou mais</option>
+            <option value="3">3 estrelas ou mais</option>
+            <option value="2">2 estrelas ou mais</option>
+            <option value="1">1 estrela ou mais</option>
+            <option value="sem_avaliacao">Sem avaliação</option>
+          </select>
+        </div>
+      </div>
+    )}
+  </div>
+)}
           </div>
 
 
@@ -1468,21 +1488,43 @@ const handleDeleteReadingLog = async (id: string) => {
         </>
       )}
 
-      {/* OUTRAS MÍDIAS: CAMPOS GENÉRICOS INICIAIS */}
-      {(itemForm.media_type === "serie" ||
-        itemForm.media_type === "anime" ||
-        itemForm.media_type === "manga_hq") && (
-        <FormField label="Criador, autor ou estúdio">
-          <input
-            value={itemForm.creator ?? ""}
-            onChange={(event) =>
-              setItemForm({ ...itemForm, creator: event.target.value })
-            }
-            className="form-input"
-            placeholder="Nome do responsável"
-          />
-        </FormField>
-      )}
+{/* OUTRAS MÍDIAS: CAMPOS GENÉRICOS INICIAIS */}
+{(itemForm.media_type === "serie" ||
+  itemForm.media_type === "anime" ||
+  itemForm.media_type === "manga_hq") && (
+  <>
+    <FormField
+      label={
+        itemForm.media_type === "serie"
+          ? "Criador ou produtora"
+          : itemForm.media_type === "anime"
+            ? "Estúdio ou criador"
+            : "Criador ou autor"
+      }
+    >
+      <input
+        value={itemForm.creator ?? ""}
+        onChange={(event) =>
+          setItemForm({ ...itemForm, creator: event.target.value })
+        }
+        className="form-input"
+        placeholder="Nome do responsável"
+      />
+    </FormField>
+
+    {(itemForm.media_type === "serie" ||
+      itemForm.media_type === "anime") && (
+      <FormField label="Gêneros">
+        <GenreTagInput
+          value={itemForm.genres ?? []}
+          onChange={(genres) =>
+            setItemForm({ ...itemForm, genres })
+          }
+        />
+      </FormField>
+    )}
+  </>
+)}
 
       {/* CAPA */}
       <FormField label="URL da capa ou pôster (opcional)">
@@ -2354,32 +2396,36 @@ function LibraryItemCard({
   </p>
 )}
 
-{item.media_type === "livro" && (
+{(item.media_type === "livro" ||
+  item.media_type === "serie" ||
+  item.media_type === "anime") && (
   <div className="mt-2 flex flex-wrap gap-1.5">
-    {item.genres?.length
-      ? item.genres.slice(0, 3).map((genre) => (
-          <span
-            key={genre}
-            className="rounded-full border border-violet-500/20 bg-violet-500/[0.07] px-2 py-0.5 text-[10px] text-violet-300"
-          >
-            {genre}
-          </span>
-        ))
-      : item.genre && (
-          <span className="rounded-full border border-violet-500/20 bg-violet-500/[0.07] px-2 py-0.5 text-[10px] text-violet-300">
-            {item.genre}
-          </span>
-        )}
+    {(item.genres?.length
+      ? item.genres
+      : item.genre
+        ? [item.genre]
+        : []
+    )
+      .slice(0, 3)
+      .map((genre) => (
+        <span
+          key={genre}
+          className="rounded-full border border-violet-500/20 bg-violet-500/[0.07] px-2 py-0.5 text-[10px] text-violet-300"
+        >
+          {genre}
+        </span>
+      ))}
 
-    {getBookSize(item.progress_total) && (
-      <span
-        className={`rounded-full border px-2 py-0.5 text-[10px] ${
-          getBookSize(item.progress_total)!.color
-        }`}
-      >
-        {getBookSize(item.progress_total)!.label}
-      </span>
-    )}
+    {item.media_type === "livro" &&
+      getBookSize(item.progress_total) && (
+        <span
+          className={`rounded-full border px-2 py-0.5 text-[10px] ${
+            getBookSize(item.progress_total)!.color
+          }`}
+        >
+          {getBookSize(item.progress_total)!.label}
+        </span>
+      )}
   </div>
 )}
 
