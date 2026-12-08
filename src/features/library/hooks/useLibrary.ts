@@ -13,6 +13,14 @@ import type {
   LibraryGenreStats,
   MarathonItemInput,
   MediaType,
+  LibrarySeriesSeason,
+  LibrarySeriesEpisode,
+  LibrarySeriesWatchLog,
+  LibrarySeriesSeasonInput,
+  LibrarySeriesEpisodeInput,
+  LibrarySeriesWatchLogInput,
+  LibrarySeriesProgress,
+  LibrarySeriesMonthlyStats,
 } from "../types";
 
 export function useLibrary() {
@@ -25,6 +33,19 @@ export function useLibrary() {
     LibraryReadingLog[]
   >([]);
 
+  // Estados das séries
+  const [seriesSeasons, setSeriesSeasons] = useState<
+    LibrarySeriesSeason[]
+  >([]);
+
+  const [seriesEpisodes, setSeriesEpisodes] = useState<
+    LibrarySeriesEpisode[]
+  >([]);
+
+  const [seriesWatchLogs, setSeriesWatchLogs] = useState<
+    LibrarySeriesWatchLog[]
+  >([]);
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -32,7 +53,7 @@ export function useLibrary() {
   // CARREGAMENTO DA BIBLIOTECA
   // =====================================================
 
-  const loadLibrary = useCallback(async () => {
+    const loadLibrary = useCallback(async () => {
     setLoading(true);
     setError(null);
 
@@ -42,6 +63,9 @@ export function useLibrary() {
         marathonsResult,
         marathonItemsResult,
         readingLogsResult,
+        seriesSeasonsResult,
+        seriesEpisodesResult,
+        seriesWatchLogsResult,
       ] = await Promise.all([
         supabase
           .from("library_items")
@@ -62,32 +86,38 @@ export function useLibrary() {
           .from("library_reading_logs")
           .select("*")
           .order("reading_date", { ascending: false }),
+
+        supabase
+          .from("library_series_seasons")
+          .select("*")
+          .order("season_number", { ascending: true }),
+
+        supabase
+          .from("library_series_episodes")
+          .select("*")
+          .order("episode_number", { ascending: true }),
+
+        supabase
+          .from("library_series_watch_logs")
+          .select("*")
+          .order("watched_date", { ascending: false }),
       ]);
 
       if (itemsResult.error) throw itemsResult.error;
       if (marathonsResult.error) throw marathonsResult.error;
-
-      if (marathonItemsResult.error) {
-        throw marathonItemsResult.error;
-      }
-
-      if (readingLogsResult.error) {
-        throw readingLogsResult.error;
-      }
+      if (marathonItemsResult.error) throw marathonItemsResult.error;
+      if (readingLogsResult.error) throw readingLogsResult.error;
+      if (seriesSeasonsResult.error) throw seriesSeasonsResult.error;
+      if (seriesEpisodesResult.error) throw seriesEpisodesResult.error;
+      if (seriesWatchLogsResult.error) throw seriesWatchLogsResult.error;
 
       setItems((itemsResult.data ?? []) as LibraryItem[]);
-
-      setMarathons(
-        (marathonsResult.data ?? []) as LibraryMarathon[]
-      );
-
-      setMarathonItems(
-        (marathonItemsResult.data ?? []) as LibraryMarathonItem[]
-      );
-
-      setReadingLogs(
-        (readingLogsResult.data ?? []) as LibraryReadingLog[]
-      );
+      setMarathons((marathonsResult.data ?? []) as LibraryMarathon[]);
+      setMarathonItems((marathonItemsResult.data ?? []) as LibraryMarathonItem[]);
+      setReadingLogs((readingLogsResult.data ?? []) as LibraryReadingLog[]);
+      setSeriesSeasons((seriesSeasonsResult.data ?? []) as LibrarySeriesSeason[]);
+      setSeriesEpisodes((seriesEpisodesResult.data ?? []) as LibrarySeriesEpisode[]);
+      setSeriesWatchLogs((seriesWatchLogsResult.data ?? []) as LibrarySeriesWatchLog[]);
     } catch (err) {
       console.error("Erro ao carregar Biblioteca:", err);
 
@@ -413,6 +443,429 @@ const genreBreakdown: LibraryGenreStats[] = Array.from(
   };
 
   // =====================================================
+  // SÉRIES — TEMPORADAS E EPISÓDIOS
+  // =====================================================
+
+  const createSeriesSeason = async (
+    input: LibrarySeriesSeasonInput
+  ) => {
+    const series = items.find(
+      (item) => item.id === input.item_id
+    );
+
+    if (!series || !["serie", "anime"].includes(series.media_type)) {
+      throw new Error("Série não encontrada na Biblioteca.");
+    }
+
+    if (
+      !Number.isInteger(input.episode_count) ||
+      input.episode_count < 0
+    ) {
+      throw new Error("A quantidade de episódios é inválida.");
+    }
+
+    const { data: season, error } = await supabase
+      .from("library_series_seasons")
+      .insert({
+        ...input,
+        user_id: series.user_id,
+      })
+      .select()
+      .single();
+
+    if (error) throw error;
+
+    if (input.episode_count > 0) {
+      const episodes = Array.from(
+        { length: input.episode_count },
+        (_, index) => ({
+          user_id: series.user_id,
+          season_id: season.id,
+          episode_number: index + 1,
+        })
+      );
+
+      const { error: episodesError } = await supabase
+        .from("library_series_episodes")
+        .insert(episodes);
+
+      if (episodesError) {
+        await supabase
+          .from("library_series_seasons")
+          .delete()
+          .eq("id", season.id);
+
+        throw episodesError;
+      }
+    }
+
+    await loadLibrary();
+    return season as LibrarySeriesSeason;
+  };
+
+  const updateSeriesSeason = async (
+    id: string,
+    input: Partial<LibrarySeriesSeasonInput>
+  ) => {
+    const { data, error } = await supabase
+      .from("library_series_seasons")
+      .update({
+        ...input,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", id)
+      .select()
+      .single();
+
+    if (error) throw error;
+
+    await loadLibrary();
+    return data as LibrarySeriesSeason;
+  };
+
+  const deleteSeriesSeason = async (id: string) => {
+    const { error } = await supabase
+      .from("library_series_seasons")
+      .delete()
+      .eq("id", id);
+
+    if (error) throw error;
+
+    await loadLibrary();
+  };
+
+  // =====================================================
+  // SÉRIES — EPISÓDIOS
+  // =====================================================
+
+  const createSeriesEpisode = async (
+    input: LibrarySeriesEpisodeInput
+  ) => {
+    const season = seriesSeasons.find(
+      (item) => item.id === input.season_id
+    );
+
+    if (!season) {
+      throw new Error("Temporada não encontrada.");
+    }
+
+    const { data, error } = await supabase
+      .from("library_series_episodes")
+      .insert({
+        ...input,
+        user_id: season.user_id,
+      })
+      .select()
+      .single();
+
+    if (error) throw error;
+
+    const { error: countError } = await supabase
+      .from("library_series_seasons")
+      .update({
+        episode_count: seriesEpisodes.filter(
+          (episode) => episode.season_id === input.season_id
+        ).length + 1,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", input.season_id);
+
+    if (countError) throw countError;
+
+    await loadLibrary();
+    return data as LibrarySeriesEpisode;
+  };
+
+  const updateSeriesEpisode = async (
+    id: string,
+    input: Partial<LibrarySeriesEpisodeInput>
+  ) => {
+    const { data, error } = await supabase
+      .from("library_series_episodes")
+      .update({
+        ...input,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", id)
+      .select()
+      .single();
+
+    if (error) throw error;
+
+    await loadLibrary();
+    return data as LibrarySeriesEpisode;
+  };
+
+  const deleteSeriesEpisode = async (id: string) => {
+    const episode = seriesEpisodes.find(
+      (item) => item.id === id
+    );
+
+    if (!episode) {
+      throw new Error("Episódio não encontrado.");
+    }
+
+    const { error } = await supabase
+      .from("library_series_episodes")
+      .delete()
+      .eq("id", id);
+
+    if (error) throw error;
+
+    const remainingCount = seriesEpisodes.filter(
+      (item) =>
+        item.season_id === episode.season_id &&
+        item.id !== id
+    ).length;
+
+    const { error: countError } = await supabase
+      .from("library_series_seasons")
+      .update({
+        episode_count: remainingCount,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", episode.season_id);
+
+    if (countError) throw countError;
+
+    await loadLibrary();
+  };
+
+  // =====================================================
+  // SÉRIES — HISTÓRICO DE VISUALIZAÇÃO
+  // =====================================================
+
+  const saveSeriesWatchLog = async (
+    input: LibrarySeriesWatchLogInput,
+    logId?: string
+  ) => {
+    const episode = seriesEpisodes.find(
+      (item) => item.id === input.episode_id
+    );
+
+    if (!episode) {
+      throw new Error("Episódio não encontrado.");
+    }
+
+    const season = seriesSeasons.find(
+      (item) => item.id === episode.season_id
+    );
+
+    if (!season) {
+      throw new Error("Temporada não encontrada.");
+    }
+
+    const duration =
+      input.duration_minutes ?? episode.duration_minutes;
+
+    if (
+      duration !== null &&
+      duration !== undefined &&
+      (!Number.isInteger(duration) || duration <= 0)
+    ) {
+      throw new Error("A duração precisa ser maior que zero.");
+    }
+
+    const payload = {
+      episode_id: input.episode_id,
+      watched_date: input.watched_date,
+      duration_minutes: duration ?? null,
+      notes: input.notes ?? null,
+    };
+
+    let data;
+    let error;
+
+    if (logId) {
+      const result = await supabase
+        .from("library_series_watch_logs")
+        .update(payload)
+        .eq("id", logId)
+        .select()
+        .single();
+
+      data = result.data;
+      error = result.error;
+    } else {
+      const result = await supabase
+        .from("library_series_watch_logs")
+        .insert({
+          ...payload,
+          user_id: season.user_id,
+        })
+        .select()
+        .single();
+
+      data = result.data;
+      error = result.error;
+    }
+
+    if (error) throw error;
+
+    await loadLibrary();
+    return data as LibrarySeriesWatchLog;
+  };
+
+  const deleteSeriesWatchLog = async (id: string) => {
+    const { error } = await supabase
+      .from("library_series_watch_logs")
+      .delete()
+      .eq("id", id);
+
+    if (error) throw error;
+
+    await loadLibrary();
+  };
+
+  // =====================================================
+  // SÉRIES — PROGRESSO AUTOMÁTICO
+  // =====================================================
+
+  const getSeriesProgress = (
+    itemId: string
+  ): LibrarySeriesProgress => {
+    const seasons = seriesSeasons.filter(
+      (season) => season.item_id === itemId
+    );
+
+    const seasonProgress = seasons.map((season) => {
+      const episodes = seriesEpisodes.filter(
+        (episode) => episode.season_id === season.id
+      );
+
+      const watchedIds = new Set(
+        seriesWatchLogs
+          .filter((log) =>
+            episodes.some(
+              (episode) => episode.id === log.episode_id
+            )
+          )
+          .map((log) => log.episode_id)
+      );
+
+      const watchedEpisodes = watchedIds.size;
+
+      return {
+        season,
+        totalEpisodes: episodes.length,
+        watchedEpisodes,
+        progressPercentage:
+          episodes.length > 0
+            ? (watchedEpisodes / episodes.length) * 100
+            : 0,
+      };
+    });
+
+    const totalEpisodes = seasonProgress.reduce(
+      (total, season) => total + season.totalEpisodes,
+      0
+    );
+
+    const watchedEpisodes = seasonProgress.reduce(
+      (total, season) => total + season.watchedEpisodes,
+      0
+    );
+
+    const episodeIds = new Set(
+      seriesEpisodes
+        .filter((episode) =>
+          seasons.some((season) => season.id === episode.season_id)
+        )
+        .map((episode) => episode.id)
+    );
+
+    const logs = seriesWatchLogs.filter((log) =>
+      episodeIds.has(log.episode_id)
+    );
+
+    return {
+      itemId,
+      totalSeasons: seasons.length,
+      totalEpisodes,
+      watchedEpisodes,
+      totalViews: logs.length,
+      progressPercentage:
+        totalEpisodes > 0
+          ? (watchedEpisodes / totalEpisodes) * 100
+          : 0,
+      totalMinutesWatched: logs.reduce(
+        (total, log) => total + (log.duration_minutes ?? 0),
+        0
+      ),
+      seasons: seasonProgress,
+    };
+  };
+
+  const getSeriesWatchLogs = (itemId: string) => {
+    const seasonIds = seriesSeasons
+      .filter((season) => season.item_id === itemId)
+      .map((season) => season.id);
+
+    const episodeIds = seriesEpisodes
+      .filter((episode) => seasonIds.includes(episode.season_id))
+      .map((episode) => episode.id);
+
+    return seriesWatchLogs
+      .filter((log) => episodeIds.includes(log.episode_id))
+      .sort((a, b) =>
+        b.watched_date.localeCompare(a.watched_date)
+      );
+  };
+
+  // =====================================================
+  // SÉRIES — ESTATÍSTICAS MENSAIS
+  // =====================================================
+
+  const getMonthlySeriesStats = (
+    year: number,
+    month: number
+  ): LibrarySeriesMonthlyStats => {
+    if (!Number.isInteger(month) || month < 1 || month > 12) {
+      throw new Error("O mês precisa estar entre 1 e 12.");
+    }
+
+    const monthPrefix =
+      `${year}-${String(month).padStart(2, "0")}`;
+
+    const logs = seriesWatchLogs.filter((log) =>
+      log.watched_date.startsWith(monthPrefix)
+    );
+
+    const uniqueEpisodes = new Set(
+      logs.map((log) => log.episode_id)
+    );
+
+    const days = new Set(
+      logs.map((log) => log.watched_date)
+    );
+
+    const completedSeries = items.filter((item) => {
+      if (
+        !["serie", "anime"].includes(item.media_type) ||
+        item.status !== "concluido"
+      ) {
+        return false;
+      }
+
+      return item.completed_at?.startsWith(monthPrefix);
+    }).length;
+
+    return {
+      year,
+      month,
+      daysInMonth: new Date(year, month, 0).getDate(),
+      totalViews: logs.length,
+      uniqueEpisodesWatched: uniqueEpisodes.size,
+      totalMinutesWatched: logs.reduce(
+        (total, log) => total + (log.duration_minutes ?? 0),
+        0
+      ),
+      watchingDays: days.size,
+      completedSeries,
+    };
+  };
+
+  // =====================================================
   // MARATONAS
   // =====================================================
 
@@ -621,11 +1074,16 @@ const genreBreakdown: LibraryGenreStats[] = Array.from(
   // RETORNO
   // =====================================================
 
-  return {
+    return {
     items,
     marathons,
     marathonItems,
     readingLogs,
+
+    // Dados das séries
+    seriesSeasons,
+    seriesEpisodes,
+    seriesWatchLogs,
 
     loading,
     error,
@@ -643,6 +1101,25 @@ const genreBreakdown: LibraryGenreStats[] = Array.from(
     getBookPagesRead,
     getBookReadingLogs,
     getMonthlyReadingStats,
+
+    // Temporadas
+    createSeriesSeason,
+    updateSeriesSeason,
+    deleteSeriesSeason,
+
+    // Episódios
+    createSeriesEpisode,
+    updateSeriesEpisode,
+    deleteSeriesEpisode,
+
+    // Histórico de visualização
+    saveSeriesWatchLog,
+    deleteSeriesWatchLog,
+
+    // Progresso e estatísticas
+    getSeriesProgress,
+    getSeriesWatchLogs,
+    getMonthlySeriesStats,
 
     createMarathon,
     updateMarathon,
